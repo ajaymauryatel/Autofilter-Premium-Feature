@@ -421,6 +421,6 @@ class Database:
         await self.update_bot_setting(bot_id, 'MOVIE_UPDATE_NOTIFICATION', enable)
      
 db = Database(DATABASE_URI, DATABASE_NAME)    
-db2 = Database(DATABASE_URI2, DATABASE_NAME)
+db2 = Database(DATABASE_URI2 or DATABASE_URI, DATABASE_NAME)
 
 
