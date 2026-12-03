@@ -7,7 +7,7 @@ import random
 import asyncio
 import string
 import pytz
-from .pmfilter import auto_filter 
+from .pmfilter import give_filter 
 from Script import script
 from datetime import datetime
 from database.refer import referdb
@@ -221,7 +221,7 @@ async def start(client, message):
         movies = message.command[1].split("-", 1)[1] 
         movie = movies.replace('-',' ')
         message.text = movie 
-        await auto_filter(client, message) 
+        await give_filter(client, message) 
         return
     
     data = message.command[1]
