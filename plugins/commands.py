@@ -499,7 +499,7 @@ async def log_file(bot, message):
 
 @Client.on_message(filters.command('delete') & filters.user(ADMINS))
 async def delete(bot, message):
-    """Delete file from all databases"""
+    """Delete file from all six databases"""
     reply = message.reply_to_message
 
     if not reply or not reply.media:
@@ -521,52 +521,44 @@ async def delete(bot, message):
         await msg.edit("This is not a supported file format")
         return
 
-    file_id, file_ref = unpack_new_file_id(media.file_id)
-
-    deleted = False
-
-    for model in MEDIA_MODELS:
-        result = await model.collection.delete_one({"_id": file_id})
-        if result.deleted_count:
-            deleted = True
-            break
-
-    if not deleted:
-        file_name = re.sub(
-            r"(_|-|\.|\+)", " ", str(media.file_name)
-        )
-
-        filters_list = [
-            {
-                "file_name": file_name,
-                "file_size": media.file_size,
-                "mime_type": media.mime_type
-            },
-            {
-                "file_name": media.file_name,
-                "file_size": media.file_size,
-                "mime_type": media.mime_type
-            }
-        ]
+    try:
+        file_id, file_ref = unpack_new_file_id(media.file_id)
+        deleted = 0
 
         for model in MEDIA_MODELS:
-            for query in filters_list:
-                result = await model.collection.delete_many(query)
-                if result.deleted_count:
-                    deleted = True
-                    break
-            if deleted:
-                break
+            result = await model.collection.delete_many({"_id": file_id})
+            deleted += result.deleted_count
 
-    if deleted:
-        await msg.edit(
-            "File successfully deleted from database ✅"
-        )
-    else:
-        await msg.edit(
-            "File not found in database ❌"
-        )
+        if not deleted:
+            file_name = re.sub(
+                r"(_|-|\.|\+)", " ", str(media.file_name)
+            )
 
+            for model in MEDIA_MODELS:
+                result = await model.collection.delete_many({
+                    "file_name": file_name,
+                    "file_size": media.file_size,
+                    "mime_type": media.mime_type
+                })
+                deleted += result.deleted_count
+
+                if not result.deleted_count:
+                    result = await model.collection.delete_many({
+                        "file_name": media.file_name,
+                        "file_size": media.file_size,
+                        "mime_type": media.mime_type
+                    })
+                    deleted += result.deleted_count
+
+        if deleted:
+            await msg.edit(
+                f"File successfully deleted from all databases ✅ ({deleted})"
+            )
+        else:
+            await msg.edit("File not found in any database ❌")
+
+    except Exception as e:
+        await msg.edit(f"Error: {e}")
 
 @Client.on_message(filters.command('deleteall') & filters.user(ADMINS))
 async def delete_all_index(bot, message):
