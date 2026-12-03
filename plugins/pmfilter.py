@@ -17,7 +17,7 @@ from database.ia_filterdb import get_search_results, get_file_details
 from database.users_chats_db import db
 from utils import (
     get_settings, save_group_settings, get_size, clean_filename,
-    get_cap, clean_search_text, temp, is_check_admin
+    get_cap, clean_search_text, temp, is_check_admin, get_time
 )
 
 logger = logging.getLogger(__name__)
@@ -265,19 +265,72 @@ async def next_page(client, query):
         await query.answer("Page load नहीं हो पाया।", show_alert=True)
 
 
+async def _build_caption(file_item, chat_id):
+    title = clean_filename(file_item.file_name)
+    size = get_size(file_item.file_size)
+    f_caption = file_item.caption
+    try:
+        settings = await get_settings(chat_id)
+        template = settings.get('caption', CUSTOM_FILE_CAPTION)
+    except Exception:
+        template = CUSTOM_FILE_CAPTION
+    if template:
+        try:
+            f_caption = template.format(
+                file_name='' if title is None else title,
+                file_size='' if size is None else size,
+                file_caption='' if f_caption is None else f_caption,
+            )
+        except Exception as e:
+            logger.exception(e)
+    if f_caption is None:
+        f_caption = f"{title}"
+    return f_caption
+
+
+async def _delete_later(client, chat_id, msg_ids, notice_id=None):
+    await asyncio.sleep(DELETE_TIME)
+    for mid in msg_ids:
+        try:
+            await client.delete_messages(chat_id, mid)
+        except Exception:
+            pass
+    if notice_id:
+        try:
+            await client.edit_message_text(
+                chat_id, notice_id,
+                "<b>ʏᴏᴜʀ ᴠɪᴅᴇᴏ / ꜰɪʟᴇ ɪꜱ ꜱᴜᴄᴄᴇꜱꜱꜰᴜʟʟʏ ᴅᴇʟᴇᴛᴇᴅ !!</b>",
+                parse_mode=enums.ParseMode.HTML,
+            )
+        except Exception:
+            pass
+
+
 @Client.on_callback_query(filters.regex(r"^file#"))
 async def send_single_file(client, query):
     file_id = query.data.split("#", 1)[1]
     try:
         details = await get_file_details(file_id)
-        if details:
-            await client.send_cached_media(
-                chat_id=query.from_user.id, file_id=details[0].file_id
-            )
-        else:
+        if not details:
             await query.answer("File reference नहीं मिली।", show_alert=True)
             return
+        item = details[0]
+        caption = await _build_caption(item, query.message.chat.id)
+        sent = await client.send_cached_media(
+            chat_id=query.from_user.id,
+            file_id=item.file_id,
+            caption=caption,
+            parse_mode=enums.ParseMode.HTML,
+        )
+        notice = await client.send_message(
+            query.from_user.id,
+            script.DEL_MSG.format(get_time(DELETE_TIME)),
+            parse_mode=enums.ParseMode.HTML,
+        )
         await query.answer("File भेज दी गई।")
+        asyncio.create_task(
+            _delete_later(client, query.from_user.id, [sent.id], notice.id)
+        )
     except Exception:
         logger.exception("Single file delivery failed")
         await query.answer("File भेजने में समस्या आई।", show_alert=True)
@@ -295,22 +348,35 @@ async def send_all_files(client, query):
     if not files:
         return await query.answer("कोई file उपलब्ध नहीं है।", show_alert=True)
     await query.answer("Files भेजी जा रही हैं…")
-    sent = 0
+    sent_ids = []
     for item in files:
         try:
-            await client.send_cached_media(
-                chat_id=query.from_user.id, file_id=item.file_id
+            caption = await _build_caption(item, query.message.chat.id)
+            m = await client.send_cached_media(
+                chat_id=query.from_user.id,
+                file_id=item.file_id,
+                caption=caption,
+                parse_mode=enums.ParseMode.HTML,
             )
-            sent += 1
+            sent_ids.append(m.id)
             await asyncio.sleep(0.15)
         except Exception:
             logger.exception("Bulk file delivery failed for one item")
+    notice_id = None
     try:
-        await client.send_message(
-            query.from_user.id, f"इस page से {sent}/{len(files)} files भेजी गईं।"
+        notice = await client.send_message(
+            query.from_user.id,
+            f"इस page से {len(sent_ids)}/{len(files)} files भेजी गईं।\n\n"
+            + script.DEL_MSG.format(get_time(DELETE_TIME)),
+            parse_mode=enums.ParseMode.HTML,
         )
+        notice_id = notice.id
     except Exception:
         pass
+    if sent_ids:
+        asyncio.create_task(
+            _delete_later(client, query.from_user.id, sent_ids, notice_id)
+        )
 
 
 def _get_query(key):
@@ -452,4 +518,4 @@ async def advantage_spoll_choker(client, query):
     except Exception:
         logger.exception("Spelling suggestion callback failed")
         await query.answer("Search suggestion open नहीं हो पाई।", show_alert=True)
-        
+
