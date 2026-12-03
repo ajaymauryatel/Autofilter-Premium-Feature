@@ -110,8 +110,14 @@ async def pm_text(bot, message):
                                        f"💬 Mᴇssᴀɢᴇ : {content}</b>"
                                    )
                                    )
-    except Exception:
-        pass
+    except Exception as e:
+        logger.exception("Private message search failed: %s", e)
+        try:
+            await message.reply_text(
+                "Search failed due to a database or bot error. Please try again later."
+            )
+        except Exception:
+            logger.exception("Could not send the private-search error message")
 
 
 @Client.on_callback_query(filters.regex(r"^reffff"))
