@@ -1,9 +1,10 @@
+
 from pyrogram import Client, filters, enums
 from pyrogram.types import InlineKeyboardButton, InlineKeyboardMarkup
 from pyrogram.errors.exceptions.bad_request_400 import MessageTooLong, PeerIdInvalid
-from info import ADMINS,MULTIPLE_DB, LOG_CHANNEL, OWNER_LNK, MELCOW_PHOTO
+from info import ADMINS, MULTIPLE_DB, LOG_CHANNEL, OWNER_LNK, MELCOW_PHOTO
 from database.users_chats_db import db, db2
-from database.ia_filterdb import Media, Media2, db as db_stats, db2 as db2_stats
+from database.ia_filterdb import MEDIA_MODELS
 from utils import get_size, temp, get_settings, get_readable_time
 from Script import script
 from pyrogram.errors import ChatAdminRequired
@@ -15,33 +16,48 @@ from bot import botStartTime
 
 """-----------------------------------------https://t.me/dreamxbotz--------------------------------------"""
 
+
 @Client.on_message(filters.new_chat_members & filters.group)
 async def save_group(bot, message):
     dreamx_check = [u.id for u in message.new_chat_members]
     if temp.ME in dreamx_check:
         if not await db.get_chat(message.chat.id):
-            total=await bot.get_chat_members_count(message.chat.id)
-            dreamx_botz = message.from_user.mention if message.from_user else "Anonymous" 
-            await bot.send_message(LOG_CHANNEL, script.LOG_TEXT_G.format(message.chat.title, message.chat.id, total, dreamx_botz))       
+            total = await bot.get_chat_members_count(message.chat.id)
+            dreamx_botz = message.from_user.mention if message.from_user else "Anonymous"
+            await bot.send_message(
+                LOG_CHANNEL,
+                script.LOG_TEXT_G.format(
+                    message.chat.title, message.chat.id, total, dreamx_botz
+                )
+            )
             await db.add_chat(message.chat.id, message.chat.title)
-        if message.chat.id in temp.BANNED_CHATS:
 
-            buttons = [[InlineKeyboardButton('📌 ᴄᴏɴᴛᴀᴄᴛ ꜱᴜᴘᴘᴏʀᴛ 📌', url=OWNER_LNK)]]
-            reply_markup=InlineKeyboardMarkup(buttons)
-            k = await message.reply(text='<b>ᴄʜᴀᴛ ɴᴏᴛ ᴀʟʟᴏᴡᴇᴅ 🐞\n\nᴍʏ ᴀᴅᴍɪɴꜱ ʜᴀꜱ ʀᴇꜱᴛʀɪᴄᴛᴇᴅ ᴍᴇ ꜰʀᴏᴍ ᴡᴏʀᴋɪɴɢ ʜᴇʀᴇ ! ɪꜰ ʏᴏᴜ ᴡᴀɴᴛ ᴛᴏ ᴋɴᴏᴡ ᴍᴏʀᴇ ᴀʙᴏᴜᴛ ɪᴛ ᴄᴏɴᴛᴀᴄᴛ ꜱᴜᴘᴘᴏʀᴛ.</b>',reply_markup=reply_markup,)
+        if message.chat.id in temp.BANNED_CHATS:
+            buttons = [[
+                InlineKeyboardButton(
+                    '📌 ᴄᴏɴᴛᴀᴄᴛ ꜱᴜᴘᴘᴏʀᴛ 📌', url=OWNER_LNK
+                )
+            ]]
+            reply_markup = InlineKeyboardMarkup(buttons)
+            k = await message.reply(
+                text='<b>ᴄʜᴀᴛ ɴᴏᴛ ᴀʟʟᴏᴡᴇᴅ 🐞\n\nᴍʏ ᴀᴅᴍɪɴꜱ ʜᴀꜱ ʀᴇꜱᴛʀɪᴄᴛᴇᴅ ᴍᴇ ꜰʀᴏᴍ ᴡᴏʀᴋɪɴɢ ʜᴇʀᴇ ! ɪꜰ ʏᴏᴜ ᴡᴀɴᴛ ᴛᴏ ᴋɴᴏᴡ ᴍᴏʀᴇ ᴀʙᴏᴜᴛ ɪᴛ ᴄᴏɴᴛᴀᴄᴛ ꜱᴜᴘᴘᴏʀᴛ.</b>',
+                reply_markup=reply_markup,
+            )
             try:
                 await k.pin()
             except:
                 pass
             await bot.leave_chat(message.chat.id)
             return
+
         buttons = [[
-                    InlineKeyboardButton("👩‍🌾 Bot Owner 👩‍🌾", url=OWNER_LNK)
-                  ]]
-        reply_markup=InlineKeyboardMarkup(buttons)
+            InlineKeyboardButton("👩‍🌾 Bot Owner 👩‍🌾", url=OWNER_LNK)
+        ]]
+        reply_markup = InlineKeyboardMarkup(buttons)
         await message.reply_text(
             text=f"<b>Thankyou For Adding Me In {message.chat.title} ❣️\n\nIf you have any questions & doubts about using me contact support.</b>",
-            reply_markup=reply_markup)
+            reply_markup=reply_markup
+        )
         try:
             await db.connect_group(message.chat.id, message.from_user.id)
         except Exception as e:
@@ -59,22 +75,29 @@ async def save_group(bot, message):
                 try:
                     temp.MELCOW['welcome'] = await message.reply_photo(
                         photo=MELCOW_PHOTO,
-                        caption=script.MELCOW_ENG.format(u.mention, message.chat.title),
-                        reply_markup=InlineKeyboardMarkup([
-                                [
-                                    InlineKeyboardButton("📌 ᴄᴏɴᴛᴀᴄᴛ ꜱᴜᴘᴘᴏʀᴛ 📌", url=OWNER_LNK)
-                                ]]),parse_mode=enums.ParseMode.HTML)
+                        caption=script.MELCOW_ENG.format(
+                            u.mention, message.chat.title
+                        ),
+                        reply_markup=InlineKeyboardMarkup([[
+                            InlineKeyboardButton(
+                                "📌 ᴄᴏɴᴛᴀᴄᴛ ꜱᴜᴘᴘᴏʀᴛ 📌", url=OWNER_LNK
+                            )
+                        ]]),
+                        parse_mode=enums.ParseMode.HTML
+                    )
                 except Exception as e:
                     print(f"Welcome photo send failed: {e}")
+
         if settings.get("auto_delete"):
             await asyncio.sleep(600)
             try:
                 if temp.MELCOW.get('welcome'):
                     await temp.MELCOW['welcome'].delete()
-                    temp.MELCOW['welcome'] = None 
+                    temp.MELCOW['welcome'] = None
             except:
                 pass
-               
+
+
 @Client.on_message(filters.command('leave') & filters.user(ADMINS))
 async def leave_a_chat(bot, message):
     if len(message.command) == 1:
@@ -86,19 +109,21 @@ async def leave_a_chat(bot, message):
         chat = chat
     try:
         buttons = [[
-                  InlineKeyboardButton("📌 ᴄᴏɴᴛᴀᴄᴛ ꜱᴜᴘᴘᴏʀᴛ 📌", url=OWNER_LNK)
-                  ]]
-        reply_markup=InlineKeyboardMarkup(buttons)
+            InlineKeyboardButton(
+                "📌 ᴄᴏɴᴛᴀᴄᴛ ꜱᴜᴘᴘᴏʀᴛ 📌", url=OWNER_LNK
+            )
+        ]]
+        reply_markup = InlineKeyboardMarkup(buttons)
         await bot.send_message(
             chat_id=chat,
             text='<b>ʜᴇʟʟᴏ ꜰʀɪᴇɴᴅꜱ, \nᴍʏ ᴀᴅᴍɪɴ ʜᴀꜱ ᴛᴏʟᴅ ᴍᴇ ᴛᴏ ʟᴇᴀᴠᴇ ꜰʀᴏᴍ ɢʀᴏᴜᴘ, ꜱᴏ ɪ ʜᴀᴠᴇ ᴛᴏ ɢᴏ ! \nɪꜰ ʏᴏᴜ ᴡᴀɴᴛ ᴛᴏ ᴀᴅᴅ ᴍᴇ ᴀɢᴀɪɴ ᴄᴏɴᴛᴀᴄᴛ ꜱᴜᴘᴘᴏʀᴛ.</b>',
             reply_markup=reply_markup,
         )
-
         await bot.leave_chat(chat)
         await message.reply(f"left the chat `{chat}`")
     except Exception as e:
         await message.reply(f'Error - {e}')
+
 
 @Client.on_message(filters.command('disable') & filters.user(ADMINS))
 async def disable_chat(bot, message):
@@ -119,19 +144,24 @@ async def disable_chat(bot, message):
     if not cha_t:
         return await message.reply("Chat Not Found In DB")
     if cha_t['is_disabled']:
-        return await message.reply(f"This chat is already disabled:\nReason-<code> {cha_t['reason']} </code>")
+        return await message.reply(
+            f"This chat is already disabled:\nReason-<code> {cha_t['reason']} </code>"
+        )
     await db.disable_chat(int(chat_), reason)
     temp.BANNED_CHATS.append(int(chat_))
     await message.reply('Chat Successfully Disabled')
     try:
         buttons = [[
-            InlineKeyboardButton('📌 ᴄᴏɴᴛᴀᴄᴛ ꜱᴜᴘᴘᴏʀᴛ 📌', url=OWNER_LNK)
+            InlineKeyboardButton(
+                '📌 ᴄᴏɴᴛᴀᴄᴛ ꜱᴜᴘᴘᴏʀᴛ 📌', url=OWNER_LNK
+            )
         ]]
-        reply_markup=InlineKeyboardMarkup(buttons)
+        reply_markup = InlineKeyboardMarkup(buttons)
         await bot.send_message(
-            chat_id=chat_, 
+            chat_id=chat_,
             text=f'<b>ʜᴇʟʟᴏ ꜰʀɪᴇɴᴅꜱ, \nᴍʏ ᴀᴅᴍɪɴ ʜᴀꜱ ᴛᴏʟᴅ ᴍᴇ ᴛᴏ ʟᴇᴀᴠᴇ ꜰʀᴏᴍ ɢʀᴏᴜᴘ, ꜱᴏ ɪ ʜᴀᴠᴇ ᴛᴏ ɢᴏ ! \nɪꜰ ʏᴏᴜ ᴡᴀɴᴛ ᴛᴏ ᴀᴅᴅ ᴍᴇ ᴀɢᴀɪɴ ᴄᴏɴᴛᴀᴄᴛ ꜱᴜᴘᴘᴏʀᴛ..</b> \nReason : <code>{reason}</code>',
-            reply_markup=reply_markup)
+            reply_markup=reply_markup
+        )
         await bot.leave_chat(chat_)
     except Exception as e:
         await message.reply(f"Error - {e}")
@@ -160,31 +190,62 @@ async def re_enable_chat(bot, message):
 async def get_stats(bot, message):
     try:
         msg = await message.reply('ᴀᴄᴄᴇꜱꜱɪɴɢ ꜱᴛᴀᴛᴜꜱ ᴅᴇᴛᴀɪʟꜱ...')
+
         total_users = await db.total_users_count()
         totl_chats = await db.total_chat_count()
         premium = await db.all_premium_users()
-        file1 = await Media.count_documents()
+
         DB_SIZE = 512 * 1024 * 1024
-        dbstats = await db_stats.command("dbStats")
-        db_size = dbstats['dataSize'] + dbstats['indexSize']
-        free = DB_SIZE - db_size
+        total_files = 0
+        total_db_size = 0
+        total_free = 0
+        database_details = []
+
+        for index, model in enumerate(MEDIA_MODELS, start=1):
+            file_count = await model.count_documents()
+            stats = await model.db.command("dbStats")
+            db_size = stats['dataSize'] + stats['indexSize']
+            free = max(0, DB_SIZE - db_size)
+
+            total_files += file_count
+            total_db_size += db_size
+            total_free += free
+
+            database_details.append(
+                f"DB {index}: {file_count} files | "
+                f"Size: {get_size(db_size)} | "
+                f"Free: {get_size(free)}"
+            )
+
         uptime = get_readable_time(time() - botStartTime)
         ram = psutil.virtual_memory().percent
         cpu = psutil.cpu_percent()
-        if MULTIPLE_DB == False:
-            await msg.edit(script.STATUS_TXT.format(
-                total_users, totl_chats, premium, file1, get_size(db_size), get_size(free), uptime, ram, cpu))                                               
-            return
-        file2 = await Media2.count_documents()
-        db2stats = await db2_stats.command("dbStats")
-        db2_size = db2stats['dataSize'] + db2stats['indexSize']
-        free2 = DB_SIZE - db2_size
-        await msg.edit(script.MULTI_STATUS_TXT.format(
-            total_users, totl_chats, premium, file1, get_size(db_size), get_size(free),
-            file2, get_size(db2_size), get_size(free2), uptime, ram, cpu, (int(file1) + int(file2))
-            ))
+
+        details = "\n".join(database_details)
+
+        status_text = (
+            f"<b>📊 DATABASE STATUS</b>\n\n"
+            f"Users: {total_users}\n"
+            f"Groups: {totl_chats}\n"
+            f"Premium Users: {premium}\n\n"
+            f"{details}\n\n"
+            f"<b>Total Files: {total_files}</b>\n"
+            f"Total DB Size: {get_size(total_db_size)}\n"
+            f"Total Free Space: {get_size(total_free)}\n\n"
+            f"Uptime: {uptime}\n"
+            f"RAM: {ram}%\n"
+            f"CPU: {cpu}%"
+        )
+
+        await msg.edit(status_text)
+
     except Exception as e:
-       print(f"Error In stats :- {e}")        
+        logging.exception("Error in stats command")
+        try:
+            await msg.edit(f"Error in stats: {e}")
+        except:
+            print(f"Error In stats :- {e}")
+
 
 @Client.on_message(filters.command('invite') & filters.user(ADMINS))
 async def gen_invite(bot, message):
@@ -198,10 +259,13 @@ async def gen_invite(bot, message):
     try:
         link = await bot.create_chat_invite_link(chat)
     except ChatAdminRequired:
-        return await message.reply("Invite Link Generation Failed, Iam Not Having Sufficient Rights")
+        return await message.reply(
+            "Invite Link Generation Failed, Iam Not Having Sufficient Rights"
+        )
     except Exception as e:
         return await message.reply(f'Error {e}')
     await message.reply(f'Here is your Invite Link {link.invite_link}')
+
 
 @Client.on_message(filters.command('ban') & filters.user(ADMINS))
 async def ban_a_user(bot, message):
@@ -221,7 +285,9 @@ async def ban_a_user(bot, message):
     try:
         k = await bot.get_users(chat)
     except PeerIdInvalid:
-        return await message.reply("This is an invalid user, make sure I have met him before.")
+        return await message.reply(
+            "This is an invalid user, make sure I have met him before."
+        )
     except IndexError:
         return await message.reply("This might be a channel, make sure its a user.")
     except Exception as e:
@@ -229,13 +295,14 @@ async def ban_a_user(bot, message):
     else:
         jar = await db.get_ban_status(k.id)
         if jar['is_banned']:
-            return await message.reply(f"{k.mention} is already banned\nReason: {jar['ban_reason']}")
+            return await message.reply(
+                f"{k.mention} is already banned\nReason: {jar['ban_reason']}"
+            )
         await db.ban_user(k.id, reason)
         temp.BANNED_USERS.append(k.id)
         await message.reply(f"Successfully banned {k.mention}")
 
 
-    
 @Client.on_message(filters.command('unban') & filters.user(ADMINS))
 async def unban_a_user(bot, message):
     if len(message.command) == 1:
@@ -254,7 +321,9 @@ async def unban_a_user(bot, message):
     try:
         k = await bot.get_users(chat)
     except PeerIdInvalid:
-        return await message.reply("This is an invalid user, make sure ia have met him before.")
+        return await message.reply(
+            "This is an invalid user, make sure ia have met him before."
+        )
     except IndexError:
         return await message.reply("Thismight be a channel, make sure its a user.")
     except Exception as e:
@@ -268,7 +337,6 @@ async def unban_a_user(bot, message):
         await message.reply(f"Successfully unbanned {k.mention}")
 
 
-    
 @Client.on_message(filters.command('users') & filters.user(ADMINS))
 async def list_users(bot, message):
     dreamxbotz = await message.reply('Getting List Of Users')
@@ -285,6 +353,7 @@ async def list_users(bot, message):
         with open('users.txt', 'w+') as outfile:
             outfile.write(out)
         await message.reply_document('users.txt', caption="List Of Users")
+
 
 @Client.on_message(filters.command('chats') & filters.user(ADMINS))
 async def list_chats(bot, message):
@@ -308,11 +377,18 @@ async def list_chats(bot, message):
 async def group_commands(client, message):
     user = message.from_user.mention
     user_id = message.from_user.id
-    await message.reply_text(script.GROUP_CMD, disable_web_page_preview=True)
+    await message.reply_text(
+        script.GROUP_CMD,
+        disable_web_page_preview=True
+    )
+
 
 @Client.on_message(filters.command('admin_cmd') & filters.user(ADMINS))
 async def admin_commands(client, message):
     user = message.from_user.mention
     user_id = message.from_user.id
-    await message.reply_text(script.ADMIN_CMD, disable_web_page_preview=True)
+    await message.reply_text(
+        script.ADMIN_CMD,
+        disable_web_page_preview=True
+                                  )
     
