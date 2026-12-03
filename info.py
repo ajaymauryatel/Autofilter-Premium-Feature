@@ -70,16 +70,30 @@ STAR_PREMIUM_PLANS = {
     75: "60day",
 }  # Premium plans with their respective durations in days
 
+
 # ============================
 # MongoDB Configuration
 # ============================
-DATABASE_URI = environ.get('DATABASE_URI', "")  # MongoDB URI for the database
-DATABASE_NAME = environ.get('DATABASE_NAME', "Cluster0") # Database name (default: cluster)
-COLLECTION_NAME = environ.get('COLLECTION_NAME', 'royal_files') # Collection name (default: dreamcinezone_files)
+DATABASE_URI = environ.get('DATABASE_URI', "")
+DATABASE_NAME = environ.get('DATABASE_NAME', "Cluster0")
+COLLECTION_NAME = environ.get('COLLECTION_NAME', 'royal_files')
 
-# If MULTIPLE_DB Is True Then Fill DATABASE_URI2 Value Else You Will Get Error.
-MULTIPLE_DB = is_enabled(os.environ.get('MULTIPLE_DB', "False"), False) # Type True For Turn On MULTIPLE DB FUNTION 
-DATABASE_URI2 = environ.get('DATABASE_URI2', "")  # MongoDB URI for the second database (if MULTIPLE_DB is True)
+MULTIPLE_DB = is_enabled(
+    os.environ.get('MULTIPLE_DB', "False"), False
+)
+
+DATABASE_URI2 = environ.get('DATABASE_URI2', "")
+DATABASE_URI3 = environ.get('DATABASE_URI3', "")
+DATABASE_URI4 = environ.get('DATABASE_URI4', "")
+
+# Optional extra database connections
+DATABASE_URI5 = environ.get('DATABASE_URI5', "")
+DATABASE_URI6 = environ.get('DATABASE_URI6', "")
+
+DB_SIZE_LIMIT_MB = int(
+    environ.get('DB_SIZE_LIMIT_MB', 407)
+)
+
 # ============================
 # Movie Notification & Update Settings
 # ============================
