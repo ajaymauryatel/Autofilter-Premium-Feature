@@ -91,7 +91,7 @@ DATABASE_URI5 = environ.get('DATABASE_URI5', "")
 DATABASE_URI6 = environ.get('DATABASE_URI6', "")
 
 DB_SIZE_LIMIT_MB = int(
-    environ.get('DB_SIZE_LIMIT_MB', 407)
+    environ.get('DB_SIZE_LIMIT_MB', 512)
 )
 
 # ============================
