@@ -923,7 +923,14 @@ async def cb_handler(client: Client, query: CallbackQuery):
             f_caption = f"{files.file_name}"
         await query.answer(url=f"href='https://telegram.me/{temp.U_NAME}?start=file_{query.message.chat.id}_{file.file_id}")
 
-    elif query.data.startswith("autofilter_delete"):
+elif query.data.startswith("autofilter_delete"):
+    for model in MEDIA_MODELS:
+        await model.collection.drop()
+
+    await query.answer("Eᴠᴇʀʏᴛʜɪɴɢ's Gᴏɴᴇ")
+    await query.message.edit(
+        'ꜱᴜᴄᴄᴇꜱꜱꜰᴜʟʟʏ ᴅᴇʟᴇᴛᴇᴅ ᴀʟʟ ɪɴᴅᴇxᴇᴅ ꜰɪʟᴇꜱ ✅'
+    )
         await Media.collection.drop()
         if MULTIPLE_DB:    
             await Media2.collection.drop()
@@ -960,6 +967,51 @@ async def cb_handler(client: Client, query: CallbackQuery):
 
 
     elif query.data.startswith("killfilesdq"):
+    ident, keyword = query.data.split("#", 1)
+    await query.message.edit_text(
+        f"<b>Fetching Files for your query {keyword} on DB... Please wait...</b>"
+    )
+    files, total = await get_bad_files(keyword)
+    await query.message.edit_text(
+        "<b>ꜰɪʟᴇ ᴅᴇʟᴇᴛɪᴏɴ ᴘʀᴏᴄᴇꜱꜱ ᴡɪʟʟ ꜱᴛᴀʀᴛ ɪɴ 5 ꜱᴇᴄᴏɴᴅꜱ !</b>"
+    )
+    await asyncio.sleep(5)
+    deleted = 0
+
+    async with lock:
+        try:
+            for file in files:
+                file_ids = file.file_id
+                file_name = file.file_name
+                result_deleted = 0
+
+                for model in MEDIA_MODELS:
+                    result = await model.collection.delete_one({
+                        '_id': file_ids,
+                    })
+                    result_deleted += result.deleted_count
+
+                if result_deleted:
+                    logger.info(
+                        f'File found for query {keyword}! '
+                        f'Successfully deleted {file_name} from database.'
+                    )
+                    deleted += 1
+
+                    if deleted % 20 == 0:
+                        await query.message.edit_text(
+                            f"<b>Successfully deleted {deleted} files. Please wait...</b>"
+                        )
+
+        except Exception as e:
+            print(f"Error In killfiledq -{e}")
+            await query.message.edit_text(f'Error: {e}')
+        else:
+            await query.message.edit_text(
+                f"<b>ᴘʀᴏᴄᴇꜱꜱ ᴄᴏᴍᴘʟᴇᴛᴇᴅ ꜰᴏʀ ꜰɪʟᴇ ᴅᴇʟᴇᴛᴀᴛɪᴏɴ !\n\n"
+                f"ꜱᴜᴄᴄᴇꜱꜱꜰᴜʟʟʏ ᴅᴇʟᴇᴛᴇᴅ {deleted} ꜰɪʟᴇꜱ "
+                f"ꜰʀᴏᴍ ᴅʙ ꜰᴏʀ ʏᴏᴜʀ ǫᴜᴇʀʏ {keyword}.</b>"
+            )
         ident, keyword = query.data.split("#")
         await query.message.edit_text(f"<b>Fetching Files for your query {keyword} on DB... Please wait...</b>")
         files, total = await get_bad_files(keyword)
