@@ -11,7 +11,7 @@ from typing import Dict, List
 
 from marshmallow import ValidationError
 from motor.motor_asyncio import AsyncIOMotorClient
-from pymongo.errors import DuplicateKeyError
+from pymongo.errors import DuplicateKeyError, PyMongoError
 from pyrogram.file_id import FileId
 from umongo import Document, Instance, fields
 
@@ -34,7 +34,12 @@ DB_URIS = [
     DATABASE_URI6
 ]
 
-DB_LIMIT = DB_SIZE_LIMIT_MB if 'DB_SIZE_LIMIT_MB' in globals() else 407
+# Each DB is filled up to this size (MB). Default 512 MB = full Atlas free tier.
+DB_LIMIT = DB_SIZE_LIMIT_MB if 'DB_SIZE_LIMIT_MB' in globals() else 512
+
+# How long a DB size reading is trusted (seconds). Short, so a DB is
+# really filled to the limit before the next one is used.
+DB_SIZE_CACHE_SECONDS = 30
 
 if not DATABASE_URI:
     raise ValueError("DATABASE_URI is missing.")
@@ -119,48 +124,62 @@ db2 = databases[1] if len(databases) > 1 else db
 # DATABASE SIZE CHECK
 # --------------------------------------------------
 
-async def check_db_size(database):
+async def check_db_size(database, force=False):
+    """Return the space used by a database in MB.
+
+    Atlas counts storageSize + indexSize against the 512 MB quota,
+    so the same numbers are used here.
+    """
+    key = id(database)
+    now = datetime.utcnow()
+    cached = _db_stats_cache.get(key)
+
+    if (
+        cached
+        and not force
+        and now - cached["timestamp"] < timedelta(seconds=DB_SIZE_CACHE_SECONDS)
+    ):
+        return cached["size"]
+
     try:
-        key = id(database)
-        now = datetime.utcnow()
-
-        cached = _db_stats_cache.get(key)
-
-        if cached:
-            cache_age = now - cached["timestamp"]
-            if cache_age < timedelta(minutes=10):
-                return cached["size"]
-
         stats = await database.command("dbstats")
-
-        data_size = stats.get("dataSize", 0)
-        index_size = stats.get("indexSize", 0)
-
-        size_mb = (data_size + index_size) / (1024 * 1024)
-
-        _db_stats_cache[key] = {
-            "timestamp": now,
-            "size": size_mb
-        }
-
-        return size_mb
-
+        used = stats.get("storageSize", 0) + stats.get("indexSize", 0)
+        if not used:
+            used = stats.get("dataSize", 0) + stats.get("indexSize", 0)
+        size_mb = used / (1024 * 1024)
     except Exception:
         logger.exception("Database size check failed")
-        return 0
+        # Unknown size: trust the old reading if there is one, else assume free.
+        return cached["size"] if cached else 0
+
+    _db_stats_cache[key] = {"timestamp": now, "size": size_mb}
+    return size_mb
+
+
+def mark_db_full(database):
+    """Remember that a database is full so the next save skips it."""
+    _db_stats_cache[id(database)] = {
+        "timestamp": datetime.utcnow(),
+        "size": float(DB_LIMIT),
+    }
+
+
+async def get_target_databases():
+    """Databases that still have free space, in the configured order."""
+    available = []
+    for index, database in enumerate(databases):
+        size = await check_db_size(database)
+        logger.info(f"Database {index + 1} size: {size:.2f} / {DB_LIMIT} MB")
+        if size < DB_LIMIT:
+            available.append(index)
+    return available
 
 
 async def get_target_database():
-    for index, database in enumerate(databases):
-        size = await check_db_size(database)
-
-        logger.info(
-            f"Database {index + 1} size: {size:.2f} MB"
-        )
-
-        if size < DB_LIMIT:
-            return MEDIA_MODELS[index]
-
+    """First database that still has free space (kept for old callers)."""
+    available = await get_target_databases()
+    if available:
+        return MEDIA_MODELS[available[0]]
     logger.error("All configured databases have reached the size limit.")
     return None
 
@@ -191,41 +210,54 @@ async def save_file(media):
                 logger.info(f"Duplicate file skipped: {file_name}")
                 return False, 0
 
-        target_model = await get_target_database()
+        candidates = await get_target_databases()
 
-        if target_model is None:
-            logger.error("No database available for saving file.")
+        if not candidates:
+            logger.error("All databases are full. Add another DATABASE_URI.")
             return False, 3
 
-        record = target_model(
-            file_id=file_id,
-            file_ref=file_ref,
-            file_name=file_name,
-            file_size=media.file_size,
-            file_type=media.file_type,
-            mime_type=media.mime_type,
-            caption=(
-                media.caption.html
-                if media.caption and INDEX_CAPTION
-                else None
+        for index in candidates:
+            target_model = MEDIA_MODELS[index]
+
+            record = target_model(
+                file_id=file_id,
+                file_ref=file_ref,
+                file_name=file_name,
+                file_size=media.file_size,
+                file_type=media.file_type,
+                mime_type=media.mime_type,
+                caption=(
+                    media.caption.html
+                    if media.caption and INDEX_CAPTION
+                    else None
+                )
             )
-        )
 
-        await record.commit()
+            try:
+                await record.commit()
+            except DuplicateKeyError:
+                logger.info("Duplicate file skipped")
+                return False, 0
+            except PyMongoError as e:
+                # Quota exceeded / DB refuses writes -> go to the next DB.
+                logger.warning(
+                    f"Database {index + 1} write failed ({e}). "
+                    f"Marking it full and moving to the next database."
+                )
+                mark_db_full(databases[index])
+                continue
 
-        logger.info(
-            f"File saved successfully in {target_model.__name__}: {file_name}"
-        )
+            logger.info(
+                f"File saved successfully in {target_model.__name__}: {file_name}"
+            )
+            return True, 1
 
-        return True, 1
+        logger.error("No database accepted the file. All are full.")
+        return False, 3
 
     except ValidationError:
         logger.exception("File validation error")
         return False, 2
-
-    except DuplicateKeyError:
-        logger.info("Duplicate file skipped")
-        return False, 0
 
     except Exception:
         logger.exception("Error saving file")
@@ -633,4 +665,4 @@ async def dreamxbotz_get_series(
         logger.exception("Error in dreamxbotz_get_series")
         return {}
 
-        
+
