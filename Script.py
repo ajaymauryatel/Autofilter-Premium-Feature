@@ -1,4 +1,4 @@
-
+class script(object):
     START_TXT = """<b><u>🚩 ᴊᴀɪ ꜱʜʀɪ ʀᴀᴍ 🚩</u></b>
 
 <b>ʜᴇʏ {}, {}</b>
@@ -530,4 +530,4 @@ PLAN DETAILS के लिए CLICK करें /plan.</i></b>"""
 
 
 
-    
+
