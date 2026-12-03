@@ -29,6 +29,32 @@ logger = logging.getLogger(__name__)
 TIMEZONE = "Asia/Kolkata"
 BATCH_FILES = {}
 
+# ================== EDIT YOUR LINKS HERE ==================
+MOVIE_UPDATE_LINK = "https://t.me/+WZltFInOfgMxZWZl"
+MOVIE_GROUP_LINK = "https://t.me/+MH6utXgdidBiODJl"
+BACKUP_CHANNEL_LINK = "https://t.me/+vxeQqgKMVCQ5Mzk1"
+CONTACT_LINK = "https://t.me/Harshit_25_8"
+# ============================================================
+
+def get_start_buttons(bot_username):
+    return InlineKeyboardMarkup([
+        [InlineKeyboardButton('🔰 ᴀᴅᴅ ᴍᴇ ᴛᴏ ʏᴏᴜʀ ɢʀᴏᴜᴘ 🔰', url=f'http://t.me/{bot_username}?startgroup=true')],
+        [InlineKeyboardButton('✨ ʀᴇꜰᴇʀ & ɢᴇᴛ ᴘʀᴇᴍɪᴜᴍ ✨', callback_data='reffff')],
+        [InlineKeyboardButton('🔮 ꜰᴇᴀᴛᴜʀᴇ', callback_data='feature_menu'),
+         InlineKeyboardButton('❤️ ᴀʙᴏᴜᴛ', callback_data='about')],
+        [InlineKeyboardButton('ꜱᴜᴘᴘᴏʀᴛ ✨', callback_data='support_menu')],
+        [InlineKeyboardButton('🎟 ᴜᴘɢʀᴀᴅᴇ', callback_data="premium_info")]
+    ])
+
+def get_support_buttons():
+    return InlineKeyboardMarkup([
+        [InlineKeyboardButton('🔥 Movie Update Notification 🔥', url=MOVIE_UPDATE_LINK)],
+        [InlineKeyboardButton('🎞 Movie Group', url=MOVIE_GROUP_LINK),
+         InlineKeyboardButton('☸️ Backup', url=BACKUP_CHANNEL_LINK)],
+        [InlineKeyboardButton('⬅️ Back', callback_data='start_back'),
+         InlineKeyboardButton('➤ Contact', url=CONTACT_LINK)]
+    ])
+
 @Client.on_message(filters.command("start") & filters.incoming)
 async def start(client, message):
     if EMOJI_MODE:
@@ -98,16 +124,7 @@ async def start(client, message):
         await db.add_user(message.from_user.id, message.from_user.first_name)
         await client.send_message(LOG_CHANNEL, script.LOG_TEXT_P.format(message.from_user.id, message.from_user.mention))
     if len(message.command) != 2:
-        buttons = [[
-                    InlineKeyboardButton('🔰 ᴀᴅᴅ ᴍᴇ ᴛᴏ ʏᴏᴜʀ ɢʀᴏᴜᴘ 🔰', url=f'http://t.me/{temp.U_NAME}?startgroup=true')
-                ],[
-                    InlineKeyboardButton(' ʜᴇʟᴘ 📢', callback_data='help'),
-                    InlineKeyboardButton(' ᴀʙᴏᴜᴛ 📖', callback_data='about')
-                ],[
-                    InlineKeyboardButton('ᴛᴏᴘ sᴇᴀʀᴄʜɪɴɢ ⭐', callback_data="topsearch"),
-                    InlineKeyboardButton('ᴜᴘɢʀᴀᴅᴇ 🎟', callback_data="premium_info"),
-                ]]
-        reply_markup = InlineKeyboardMarkup(buttons)
+        reply_markup = get_start_buttons(temp.U_NAME)
         current_time = datetime.now(pytz.timezone(TIMEZONE))
         curr_time = current_time.hour        
         if curr_time < 12:
@@ -130,16 +147,7 @@ async def start(client, message):
         return
 
     if len(message.command) == 2 and message.command[1] in ["subscribe", "error", "okay", "help"]:
-        buttons = [[
-                    InlineKeyboardButton('🔰 ᴀᴅᴅ ᴍᴇ ᴛᴏ ʏᴏᴜʀ ɢʀᴏᴜᴘ 🔰', url=f'http://t.me/{temp.U_NAME}?startgroup=true')
-                ],[
-                    InlineKeyboardButton(' ʜᴇʟᴘ 📢', callback_data='help'),
-                    InlineKeyboardButton(' ᴀʙᴏᴜᴛ 📖', callback_data='about')
-                ],[
-                    InlineKeyboardButton('ᴛᴏᴘ sᴇᴀʀᴄʜɪɴɢ ⭐', callback_data="topsearch"),
-                    InlineKeyboardButton('ᴜᴘɢʀᴀᴅᴇ 🎟', callback_data="premium_info"),
-                ]]
-        reply_markup = InlineKeyboardMarkup(buttons)
+        reply_markup = get_start_buttons(temp.U_NAME)
         current_time = datetime.now(pytz.timezone(TIMEZONE))
         curr_time = current_time.hour        
         if curr_time < 12:
@@ -1376,3 +1384,90 @@ async def reset_trial(client, message):
         await message.reply_text(message_text)
     except Exception as e:
         await message.reply_text(f"An error occurred: {e}")
+
+
+@Client.on_callback_query(filters.regex("^reffff$"))
+async def refer_menu_cb(client, callback_query):
+    user_id = callback_query.from_user.id
+    points = referdb.get_refer_points(user_id) or 0
+    link = f"https://t.me/{temp.U_NAME}?start=reff_{user_id}"
+    text = (
+        f"<b>ʜᴀʏ ʏᴏᴜʀ ʀᴇꜰᴇʀ ʟɪɴᴋ:\n\n{link}\n\n"
+        f"ꜱʜᴀʀᴇ ᴛʜɪꜱ ʟɪɴᴋ ᴡɪᴛʜ ʏᴏᴜʀ ꜰʀɪᴇɴᴅꜱ, ᴇᴀᴄʜ ᴛɪᴍᴇ ᴛʜᴇʏ ᴊᴏɪɴ, "
+        f"ʏᴏᴜ ᴡɪʟʟ ɢᴇᴛ 10 ʀᴇꜰᴇʀᴀʟ ᴘᴏɪɴᴛꜱ ᴀɴᴅ ᴀꜰᴛᴇʀ 100 ᴘᴏɪɴᴛꜱ ʏᴏᴜ ᴡɪʟʟ "
+        f"ɢᴇᴛ 1 ᴍᴏɴᴛʜ ᴘʀᴇᴍɪᴜᴍ ꜱᴜʙꜱᴄʀɪᴘᴛɪᴏɴ.</b>"
+    )
+    buttons = InlineKeyboardMarkup([
+        [InlineKeyboardButton('invite link ↗️', url=f"https://telegram.me/share/url?url={link}"),
+         InlineKeyboardButton(f'⏳ {points}', callback_data='refer_points_info')],
+        [InlineKeyboardButton('⬅️ Back', callback_data='start_back')]
+    ])
+    try:
+        await callback_query.message.edit_caption(caption=text, reply_markup=buttons)
+    except Exception:
+        await callback_query.message.edit_text(text, reply_markup=buttons)
+
+
+@Client.on_callback_query(filters.regex("^refer_points_info$"))
+async def refer_points_cb(client, callback_query):
+    points = referdb.get_refer_points(callback_query.from_user.id) or 0
+    await callback_query.answer(f"Aapke paas {points} refer points hain", show_alert=True)
+
+
+@Client.on_callback_query(filters.regex("^feature_menu$"))
+async def feature_menu_cb(client, callback_query):
+    buttons = InlineKeyboardMarkup([
+        [InlineKeyboardButton('Telegraph ⚡', callback_data='feat_telegraph'),
+         InlineKeyboardButton('Font 🎨', callback_data='feat_font')],
+        [InlineKeyboardButton('Sticker ID 🪪', callback_data='feat_stickerid')],
+        [InlineKeyboardButton('⬅️ Back', callback_data='start_back')]
+    ])
+    try:
+        await callback_query.message.edit_caption(caption="<b>Choose a Feature 👇</b>", reply_markup=buttons)
+    except Exception:
+        await callback_query.message.edit_text("<b>Choose a Feature 👇</b>", reply_markup=buttons)
+
+
+@Client.on_callback_query(filters.regex("^feat_(telegraph|font|stickerid)$"))
+async def feature_info_cb(client, callback_query):
+    info = {
+        "feat_telegraph": "Kisi photo ya video par reply karke /telegraph likho.",
+        "feat_font": "/font likho aur apna text bhejo, style mil jaayega.",
+        "feat_stickerid": "/stickerid likho kisi sticker par reply karke.",
+    }
+    await callback_query.answer(info[callback_query.data], show_alert=True)
+
+
+@Client.on_callback_query(filters.regex("^support_menu$"))
+async def support_menu_cb(client, callback_query):
+    text = (
+        "⚡ <b>GROUPS & CHANNELS INFO</b> ⚡\n\n"
+        "▫️ All new movies & series.\n"
+        "▫️ Fastest bots are added.\n"
+        "▫️ Free & easy to use.\n"
+        "▫️ 24x7 services available."
+    )
+    try:
+        await callback_query.message.edit_caption(caption=text, reply_markup=get_support_buttons())
+    except Exception:
+        await callback_query.message.edit_text(text, reply_markup=get_support_buttons())
+
+
+@Client.on_callback_query(filters.regex("^start_back$"))
+async def start_back_cb(client, callback_query):
+    current_time = datetime.now(pytz.timezone(TIMEZONE))
+    h = current_time.hour
+    if h < 12:
+        gtxt = "ɢᴏᴏᴅ ᴍᴏʀɴɪɴɢ 🌞"
+    elif h < 17:
+        gtxt = "ɢᴏᴏᴅ ᴀғᴛᴇʀɴᴏᴏɴ 🌓"
+    elif h < 21:
+        gtxt = "ɢᴏᴏᴅ ᴇᴠᴇɴɪɴɢ 🌘"
+    else:
+        gtxt = "ɢᴏᴏᴅ ɴɪɢʜᴛ 🌑"
+    text = script.START_TXT.format(callback_query.from_user.mention, gtxt, temp.U_NAME, temp.B_NAME)
+    try:
+        await callback_query.message.edit_caption(caption=text, reply_markup=get_start_buttons(temp.U_NAME))
+    except Exception:
+        await callback_query.message.edit_text(text, reply_markup=get_start_buttons(temp.U_NAME))
+        
