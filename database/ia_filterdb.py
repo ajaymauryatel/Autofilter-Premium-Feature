@@ -202,7 +202,7 @@ async def save_file(media):
 
         # Check duplicates in all databases
         for model in MEDIA_MODELS:
-            exists = await model.count_documents(
+            exists = await model.collection.count_documents(
                 {"file_id": file_id},
                 limit=1
             )
@@ -333,7 +333,7 @@ async def get_search_results(
         filter_mongo["file_type"] = file_type
 
     count_tasks = [
-        model.count_documents(filter_mongo)
+        model.collection.count_documents(filter_mongo)
         for model in MEDIA_MODELS
     ]
     # Fetch enough from every database to apply one combined offset safely.
@@ -409,7 +409,7 @@ async def get_bad_files(query, file_type=None):
     tasks = [
         model.find(filter_mongo)
         .sort("$natural", -1)
-        .to_list(length=await model.count_documents(filter_mongo))
+        .to_list(length=await model.collection.count_documents(filter_mongo))
         for model in MEDIA_MODELS
     ]
 
