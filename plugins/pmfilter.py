@@ -1,430 +1,455 @@
-from utils import get_size, is_subscribed, is_req_subscribed, group_setting_buttons, get_poster, get_posterx, temp, get_settings, save_group_settings, get_cap, imdb, is_check_admin, extract_request_content, log_error, clean_filename, generate_season_variations, clean_search_text
-import tracemalloc
-from fuzzywuzzy import process
-from dreamxbotz.util.file_properties import get_name, get_hash
-from urllib.parse import quote_plus
-import logging
-from database.ia_filterdb import MEDIA_MODELS, get_file_details, get_search_results, get_bad_files
-from database.config_db import mdb
-from pyrogram.errors import FloodWait, UserIsBlocked, MessageNotModified, PeerIdInvalid, ChatAdminRequired, UserNotParticipant
-from pyrogram import Client, filters, enums
-from pyrogram.types import InlineKeyboardMarkup, InlineKeyboardButton, CallbackQuery, InputMediaPhoto, WebAppInfo
-from info import *
-from Script import script
-from pyrogram.errors.exceptions.bad_request_400 import MediaEmpty, PhotoInvalidDimensions, WebpageMediaEmpty
-from database.refer import referdb
-from database.users_chats_db import db
 import asyncio
-import re
+import logging
 import math
 import random
+import re
+from datetime import datetime
+
 import pytz
-from datetime import datetime, timedelta
-lock = asyncio.Lock()
+from pyrogram import Client, filters, enums
+from pyrogram.types import InlineKeyboardMarkup, InlineKeyboardButton, CallbackQuery
+from pyrogram.errors import MessageNotModified
+
+from info import *
+from Script import script
+from database.config_db import mdb
+from database.ia_filterdb import get_search_results, get_file_details
+from database.users_chats_db import db
+from utils import (
+    get_settings, save_group_settings, get_size, clean_filename,
+    get_cap, clean_search_text, temp, is_check_admin
+)
 
 logger = logging.getLogger(__name__)
 logger.setLevel(logging.ERROR)
 
-tracemalloc.start()
-
-
 TIMEZONE = "Asia/Kolkata"
-BUTTON = {}
-BUTTONS = {}
 FRESH = {}
-BUTTONS0 = {}
-BUTTONS1 = {}
-BUTTONS2 = {}
-SPELL_CHECK = {}
+BUTTONS = {}
+SEARCH_CACHE = {}
+
+
+def _search_key(chat_id, user_id, query):
+    # Keep callback_data short and avoid putting the full query in Telegram buttons.
+    import hashlib
+    raw = f"{chat_id}:{user_id}:{query}".encode("utf-8")
+    return hashlib.sha1(raw).hexdigest()[:12]
+
+
+def _page_size(settings):
+    try:
+        return 10 if settings.get("max_btn") or ULTRA_FAST_MODE else max(1, int(MAX_B_TN))
+    except Exception:
+        return 10
+
+
+def _result_keyboard(files, key, user_id, offset, next_offset, total, settings):
+    rows = []
+    if settings.get("button", True):
+        for item in files:
+            name = clean_filename(item.file_name)
+            rows.append([InlineKeyboardButton(
+                f"📁 {get_size(item.file_size)} • {name}"[:60],
+                callback_data=f"file#{item.file_id}"
+            )])
+    rows.insert(0, [
+        InlineKeyboardButton("Quality", callback_data=f"qualities#{key}"),
+        InlineKeyboardButton("Language", callback_data=f"languages#{key}"),
+        InlineKeyboardButton("Season", callback_data=f"seasons#{key}")
+    ])
+    rows.insert(0, [
+        InlineKeyboardButton("Send All", callback_data=f"sendfiles#{key}")
+    ])
+
+    size = _page_size(settings)
+    current_page = offset // size + 1
+    total_pages = max(1, math.ceil(total / size))
+    nav = []
+    if offset > 0:
+        nav.append(InlineKeyboardButton(
+            "‹ Back", callback_data=f"next_{user_id}_{key}_{max(0, offset-size)}"
+        ))
+    nav.append(InlineKeyboardButton(
+        f"{current_page}/{total_pages}", callback_data="pages"
+    ))
+    if next_offset not in (None, "", 0):
+        nav.append(InlineKeyboardButton(
+            "Next ›", callback_data=f"next_{user_id}_{key}_{next_offset}"
+        ))
+    if nav:
+        rows.append(nav)
+    return InlineKeyboardMarkup(rows)
+
+
+async def _show_results(client, message, query_text, search_tuple=None):
+    chat_id = message.chat.id
+    user_id = message.from_user.id if message.from_user else 0
+    settings = await get_settings(chat_id)
+    size = _page_size(settings)
+
+    if search_tuple:
+        files, next_offset, total = search_tuple
+    else:
+        files, next_offset, total = await get_search_results(
+            chat_id=chat_id, query=query_text, max_results=size,
+            offset=0, filter=True
+        )
+
+    if not files:
+        if NO_RESULTS_MSG:
+            try:
+                await message.reply_text(
+                    "❌ कोई matching file नहीं मिली। नाम या spelling बदलकर फिर search करें।"
+                )
+            except Exception:
+                logger.exception("Could not send no-results message")
+        return
+
+    key = _search_key(chat_id, user_id, query_text)
+    FRESH[key] = query_text
+    BUTTONS[key] = query_text
+    SEARCH_CACHE[key] = {
+        "chat_id": chat_id, "user_id": user_id, "query": query_text,
+        "files": files
+    }
+    temp.GETALL[key] = files
+    temp.SHORT[user_id] = chat_id
+
+    title = clean_search_text(query_text)
+    caption = (
+        f"🔎 <b>Search:</b> <code>{title}</code>\n"
+        f"📂 <b>Files found:</b> {total}\n"
+        f"👇 <b>अपनी file चुनें:</b>"
+    )
+    markup = _result_keyboard(files, key, user_id, 0, next_offset, total, settings)
+    await message.reply_text(
+        caption, reply_markup=markup,
+        disable_web_page_preview=True, parse_mode=enums.ParseMode.HTML
+    )
+
+
+async def auto_filter(client, message, spoll=False):
+    """Search across all configured MEDIA_MODELS through ia_filterdb."""
+    try:
+        if spoll and isinstance(spoll, tuple):
+            query_text, files, next_offset, total = spoll
+            await _show_results(client, message, query_text, (files, next_offset, total))
+            return
+
+        query_text = (message.text or "").strip()
+        if not query_text:
+            return
+        # Do not search links, commands, or very short fragments.
+        if query_text.startswith("/") or re.search(r"https?://|www\.|t\.me/", query_text, re.I):
+            return
+        await _show_results(client, message, query_text)
+    except Exception:
+        logger.exception("auto_filter failed")
+        try:
+            await message.reply_text("Search में समस्या आई। थोड़ी देर बाद दोबारा कोशिश करें।")
+        except Exception:
+            logger.exception("Unable to report search error")
 
 
 @Client.on_message(filters.group & filters.text & filters.incoming)
 async def give_filter(client, message):
-    if EMOJI_MODE:
+    if not message.from_user or not message.text:
+        return
+    try:
+        await mdb.update_top_messages(message.from_user.id, message.text)
+    except Exception:
+        logger.exception("Could not update top-search statistics")
+
+    if message.chat.id == SUPPORT_CHAT_ID:
         try:
-            await message.react(emoji=random.choice(REACTIONS), big=True)
+            _, _, total = await get_search_results(
+                chat_id=message.chat.id, query=message.text.strip(),
+                offset=0, filter=True
+            )
+            if total:
+                await message.reply_text(
+                    f"यहाँ {total} matching files उपलब्ध हैं। Search करने के लिए Movie Group खोलें।",
+                    reply_markup=InlineKeyboardMarkup([[
+                        InlineKeyboardButton("🔎 Movie Group", url=GRP_LNK)
+                    ]])
+                )
         except Exception:
-            await message.react(emoji="⚡️", big=True)
-    await mdb.update_top_messages(message.from_user.id, message.text)
-    if message.chat.id != SUPPORT_CHAT_ID:
+            logger.exception("Support-group search check failed")
+        return
+
+    try:
         settings = await get_settings(message.chat.id)
-        try:
-            if settings['auto_ffilter']:
-                if re.search(r'https?://\S+|www\.\S+|t\.me/\S+', message.text):
-                    if await is_check_admin(client, message.chat.id, message.from_user.id):
-                        return
-                    return await message.delete()
-                await auto_filter(client, message)
-        except KeyError:
-            pass
-    else:
-        search = message.text
-        _, _, total_results = await get_search_results(chat_id=message.chat.id, query=search.lower(), offset=0, filter=True)
-        if total_results == 0:
+        if not settings.get("auto_ffilter", False):
             return
-        await message.reply_text(
-            f"<b>Hᴇʏ {message.from_user.mention},\n\n"
-            f"ʏᴏᴜʀ ʀᴇǫᴜᴇꜱᴛ ɪꜱ ᴀʟʀᴇᴀᴅʏ ᴀᴠᴀɪʟᴀʙʟᴇ ✅\n\n"
-            f"📂 ꜰɪʟᴇꜱ ꜰᴏᴜɴᴅ : {str(total_results)}\n"
-            f"🔍 ꜱᴇᴀʀᴄʜ :</b> <code>{search}</code>\n\n"
-            f"<b>‼️ ᴛʜɪs ɪs ᴀ <u>sᴜᴘᴘᴏʀᴛ ɢʀᴏᴜᴘ</u> sᴏ ᴛʜᴀᴛ ʏᴏᴜ ᴄᴀɴ'ᴛ ɢᴇᴛ ғɪʟᴇs ғʀᴏᴍ ʜᴇʀᴇ...\n\n"
-            f"📝 ꜱᴇᴀʀᴄʜ ʜᴇʀᴇ : 👇</b>",
-            reply_markup=InlineKeyboardMarkup(
-                [[InlineKeyboardButton("🔍 ᴊᴏɪɴ ᴀɴᴅ ꜱᴇᴀʀᴄʜ ʜᴇʀᴇ 🔎", url=GRP_LNK)]])
-        )
+        if re.search(r"https?://\S+|www\.\S+|t\.me/\S+", message.text, re.I):
+            if not await is_check_admin(client, message.chat.id, message.from_user.id):
+                await message.delete()
+            return
+        await auto_filter(client, message)
+    except Exception:
+        logger.exception("Group auto-filter failed")
 
 
 @Client.on_message(filters.private & filters.text & filters.incoming & ~filters.regex(r"^/"))
 async def pm_text(bot, message):
-    bot_id = bot.me.id
-    content = message.text
-    user = message.from_user.first_name
-    user_id = message.from_user.id
-    if EMOJI_MODE:
-        try:
-            await message.react(emoji=random.choice(REACTIONS), big=True)
-        except Exception:
-            await message.react(emoji="⚡️", big=True)
-    if content.startswith(("#")):
+    if not message.from_user or not message.text:
+        return
+    content = message.text.strip()
+    if content.startswith("#"):
         return
     try:
-        await mdb.update_top_messages(user_id, content)
-        pm_search = await db.pm_search_status(bot_id)
+        try:
+            await mdb.update_top_messages(message.from_user.id, content)
+        except Exception:
+            logger.exception("Could not update private search statistics")
+
+        pm_search = await db.pm_search_status(bot.me.id)
         if pm_search:
             await auto_filter(bot, message)
-        else:
-            await message.reply_text(
-                text=(
-                    f"<b>🙋 ʜᴇʏ {user} 😍 ,\n\n"
-                    "𝒀𝒐𝒖 𝒄𝒂𝒏 𝒔𝒆𝒂𝒓𝒄𝒉 𝒇𝒐𝒓 𝒎𝒐𝒗𝒊𝒆𝒔 𝒐𝒏𝒍𝒚 𝒐𝒏 𝒐𝒖𝒓 𝑴𝒐𝒗𝒊𝒆 𝑮𝒓𝒐𝒖𝒑. 𝒀𝒐𝒖 𝒂𝒓𝒆 𝒏𝒐𝒕 𝒂𝒍𝒍𝒐𝒘𝒆𝒅 𝒕𝒐 𝒔𝒆𝒂𝒓𝒄𝒉 𝒇𝒐𝒓 𝒎𝒐𝒗𝒊𝒆𝒔 𝒐𝒏 𝑫𝒊𝒓𝒆𝒄𝒕 𝑩𝒐𝒕. 𝑷𝒍𝒆𝒂𝒔𝒆 𝒋𝒐𝒊𝒏 𝒐𝒖𝒓 𝒎𝒐𝒗𝒊𝒆 𝒈𝒓𝒐𝒖𝒑 𝒃𝒚 𝒄𝒍𝒊𝒄𝒌𝒊𝒏𝒈 𝒐𝒏 𝒕𝒉𝒆  𝑹𝑬𝑸𝑼𝑬𝑺𝑻 𝑯𝑬𝑹𝑬 𝒃𝒖𝒕𝒕𝒐𝒏 𝒈𝒊𝒗𝒆𝒏 𝒃𝒆𝒍𝒐𝒘 𝒂𝒏𝒅 𝒔𝒆𝒂𝒓𝒄𝒉 𝒚𝒐𝒖𝒓 𝒇𝒂𝒗𝒐𝒓𝒊𝒕𝒆 𝒎𝒐𝒗𝒊𝒆 𝒕𝒉𝒆𝒓𝒆 👇\n\n"
-                    "<blockquote>"
-                    "आप केवल हमारे 𝑴𝒐𝒗𝒊𝒆 𝑮𝒓𝒐𝒖𝒑 पर ही 𝑴𝒐𝒗𝒊𝒆 𝑺𝒆𝒂𝒓𝒄𝒉 कर सकते हो । "
-                    "आपको 𝑫𝒊𝒓𝒆𝒄𝒕 𝑩𝒐𝒕 पर 𝑴𝒐𝒗𝒊𝒆 𝑺𝒆𝒂𝒓𝒄𝒉 करने की 𝑷𝒆𝒓𝒎𝒊𝒔𝒔𝒊𝒐𝒏 नहीं है कृपया नीचे दिए गए 𝑹𝑬𝑸𝑼𝑬𝑺𝑻 𝑯𝑬𝑹𝑬 वाले 𝑩𝒖𝒕𝒕𝒐𝒏 पर क्लिक करके हमारे 𝑴𝒐𝒗𝒊𝒆 𝑮𝒓𝒐𝒖𝒑 को 𝑱𝒐𝒊𝒏 करें और वहां पर अपनी मनपसंद 𝑴𝒐𝒗𝒊𝒆 𝑺𝒆𝒂𝒓𝒄𝒉 सर्च करें ।"
-                    "</blockquote></b>"
-                ), reply_markup=InlineKeyboardMarkup([[InlineKeyboardButton("📝 ʀᴇǫᴜᴇsᴛ ʜᴇʀᴇ ", url=GRP_LNK)]]))
-            await bot.send_message(chat_id=LOG_CHANNEL,
-                                   text=(
-                                       f"<b>#𝐏𝐌_𝐌𝐒𝐆\n\n"
-                                       f"👤 Nᴀᴍᴇ : {user}\n"
-                                       f"🆔 ID : {user_id}\n"
-                                       f"💬 Mᴇssᴀɢᴇ : {content}</b>"
-                                   )
-                                   )
-    except Exception as e:
-        logger.exception("Private message search failed: %s", e)
-        try:
-            await message.reply_text(
-                "Search failed due to a database or bot error. Please try again later."
-            )
-        except Exception:
-            logger.exception("Could not send the private-search error message")
+            return
 
-
-@Client.on_callback_query(filters.regex(r"^reffff"))
-async def refercall(bot, query):
-    btn = [[
-        InlineKeyboardButton(
-            'invite link', url=f'https://telegram.me/share/url?url=https://t.me/{bot.me.username}?start=reff_{query.from_user.id}&text=Hello%21%20Experience%20a%20bot%20that%20offers%20a%20vast%20library%20of%20unlimited%20movies%20and%20series.%20%F0%9F%98%83'),
-        InlineKeyboardButton(
-            f'⏳ {referdb.get_refer_points(query.from_user.id)}', callback_data='ref_point'),
-        InlineKeyboardButton('Back', callback_data='premium_info')
-    ]]
-    reply_markup = InlineKeyboardMarkup(btn)
-    try:
-        await bot.edit_message_media(
-            query.message.chat.id,
-            query.message.id,
-            InputMediaPhoto("https://graph.org/file/1a2e64aee3d4d10edd930.jpg")
+        await message.reply_text(
+            "आप केवल हमारे Movie Group में movie search कर सकते हैं। "
+            "नीचे दिए गए बटन से group join करें।",
+            reply_markup=InlineKeyboardMarkup([[
+                InlineKeyboardButton("📝 Request Here", url=GRP_LNK)
+            ]])
         )
-    except Exception as e:    
-        pass
-    await query.message.edit_text(
-        text=f'Hay Your refer link:\n\nhttps://t.me/{bot.me.username}?start=reff_{query.from_user.id}\n\nShare this link with your friends, Each time they join,  you will get 10 refferal points and after 100 points you will get 1 month premium subscription.',
-        reply_markup=reply_markup,
-        parse_mode=enums.ParseMode.HTML
-    )
-    await query.answer()
+    except Exception:
+        logger.exception("Private search failed")
+        await message.reply_text("Search में समस्या आई। कृपया थोड़ी देर बाद कोशिश करें।")
 
-@Client.on_callback_query(filters.regex(r"^next"))
-async def next_page(bot, query):
-    ident, req, key, offset = query.data.split("_")
-    curr_time = datetime.now(pytz.timezone('Asia/Kolkata')).time()
-    if int(req) not in [query.from_user.id, 0]:
-        return await query.answer(script.ALRT_TXT.format(query.from_user.first_name), show_alert=True)
-    try:
-        offset = int(offset)
-    except:
-        offset = 0
-    if BUTTONS.get(key) != None:
-        search = BUTTONS.get(key)
-    else:
-        search = FRESH.get(key)
-    if not search:
-        await query.answer(script.OLD_ALRT_TXT.format(query.from_user.first_name), show_alert=True)
-        return
-    files, n_offset, total = await get_search_results(query.message.chat.id, search, offset=offset, filter=True)
-    try:
-        n_offset = int(n_offset)
-    except:
-        n_offset = 0
 
+@Client.on_callback_query(filters.regex(r"^next_"))
+async def next_page(client, query):
+    try:
+        _, request_user, key, offset = query.data.split("_", 3)
+        request_user = int(request_user)
+        if request_user not in (0, query.from_user.id):
+            return await query.answer(
+                script.ALRT_TXT.format(query.from_user.first_name), show_alert=True
+            )
+        data = SEARCH_CACHE.get(key)
+        if not data:
+            return await query.answer(
+                script.OLD_ALRT_TXT.format(query.from_user.first_name), show_alert=True
+            )
+        chat_id = query.message.chat.id
+        settings = await get_settings(chat_id)
+        offset = max(0, int(offset))
+        size = _page_size(settings)
+        files, next_offset, total = await get_search_results(
+            chat_id=chat_id, query=data["query"], max_results=size,
+            offset=offset, filter=True
+        )
+        if not files:
+            return await query.answer("इस page पर कोई file नहीं मिली।", show_alert=True)
+        temp.GETALL[key] = files
+        markup = _result_keyboard(
+            files, key, request_user, offset, next_offset, total, settings
+        )
+        caption = (
+            f"🔎 <b>Search:</b> <code>{clean_search_text(data['query'])}</code>\n"
+            f"📂 <b>Files found:</b> {total}\n👇 <b>अपनी file चुनें:</b>"
+        )
+        try:
+            await query.message.edit_text(
+                caption, reply_markup=markup,
+                disable_web_page_preview=True, parse_mode=enums.ParseMode.HTML
+            )
+        except MessageNotModified:
+            pass
+        await query.answer()
+    except Exception:
+        logger.exception("Pagination failed")
+        await query.answer("Page load नहीं हो पाया।", show_alert=True)
+
+
+@Client.on_callback_query(filters.regex(r"^file#"))
+async def send_single_file(client, query):
+    file_id = query.data.split("#", 1)[1]
+    try:
+        details = await get_file_details(file_id)
+        if details:
+            await client.send_cached_media(
+                chat_id=query.from_user.id, file_id=details[0].file_id
+            )
+        else:
+            await query.answer("File reference नहीं मिली।", show_alert=True)
+            return
+        await query.answer("File भेज दी गई।")
+    except Exception:
+        logger.exception("Single file delivery failed")
+        await query.answer("File भेजने में समस्या आई।", show_alert=True)
+
+
+@Client.on_callback_query(filters.regex(r"^sendfiles#"))
+async def send_all_files(client, query):
+    key = query.data.split("#", 1)[1]
+    data = SEARCH_CACHE.get(key)
+    if not data:
+        return await query.answer("यह search expire हो गई है। फिर से search करें।", show_alert=True)
+    if query.from_user.id != data["user_id"]:
+        return await query.answer("यह किसी और की search है।", show_alert=True)
+    files = data.get("files") or []
     if not files:
-        return
-    temp.GETALL[key] = files
-    temp.SHORT[query.from_user.id] = query.message.chat.id
-    settings = await get_settings(query.message.chat.id)
-    if settings.get('button'):
-        btn = [
-            [
-                InlineKeyboardButton(text=f"🔗 {get_size(file.file_size)} ≽ " + clean_filename(
-                    file.file_name), callback_data=f'file#{file.file_id}'),
-            ]
-            for file in files
-        ]
-        btn.insert(0,
-                   [
-                       InlineKeyboardButton(
-                           f'Qᴜᴀʟɪᴛʏ', callback_data=f"qualities#{key}"),
-                       InlineKeyboardButton(
-                           "Lᴀɴɢᴜᴀɢᴇ", callback_data=f"languages#{key}"),
-                       InlineKeyboardButton(
-                           "Sᴇᴀsᴏɴ",  callback_data=f"seasons#{key}")
-                   ]
-                   )
-        btn.insert(0,
-                   [
-                       InlineKeyboardButton(
-                           "ʀᴇᴍᴏᴠᴇ ᴀᴅs", url=f"https://t.me/{temp.U_NAME}?start=premium"),
-                       InlineKeyboardButton(
-                           "Sᴇɴᴅ Aʟʟ", callback_data=f"sendfiles#{key}")
-
-                   ]
-                   )
-
-    else:
-        btn = []
-        btn.insert(0,
-                   [
-                       InlineKeyboardButton(
-                           f'Qᴜᴀʟɪᴛʏ', callback_data=f"qualities#{key}"),
-                       InlineKeyboardButton(
-                           "Lᴀɴɢᴜᴀɢᴇ", callback_data=f"languages#{key}"),
-                       InlineKeyboardButton(
-                           "Sᴇᴀsᴏɴ",  callback_data=f"seasons#{key}")
-                   ]
-                   )
-        btn.insert(0, [
-            InlineKeyboardButton(
-                "ʀᴇᴍᴏᴠᴇ ᴀᴅs", url=f"https://t.me/{temp.U_NAME}?start=premium"),
-            InlineKeyboardButton("Sᴇɴᴅ Aʟʟ", callback_data=f"sendfiles#{key}")
-        ])
-    if ULTRA_FAST_MODE:
-        if 0 < offset <= 10:
-            off_set = 0
-        elif offset == 0:
-            off_set = None
-        else:
-            off_set = offset - 10
-        if n_offset == 0:
-            btn.append(
-                [InlineKeyboardButton("⋞ ʙᴀᴄᴋ", callback_data=f"next_{req}_{key}_{off_set}"), InlineKeyboardButton(f"{math.ceil(int(offset)/10)+1}", callback_data="pages")]
+        return await query.answer("कोई file उपलब्ध नहीं है।", show_alert=True)
+    await query.answer("Files भेजी जा रही हैं…")
+    sent = 0
+    for item in files:
+        try:
+            await client.send_cached_media(
+                chat_id=query.from_user.id, file_id=item.file_id
             )
-        elif off_set is None:
-            btn.append([InlineKeyboardButton("ᴘᴀɢᴇ", callback_data="pages"), InlineKeyboardButton(f"{math.ceil(int(offset)/10)+1}", callback_data="pages"), InlineKeyboardButton("ɴᴇxᴛ ⋟", callback_data=f"next_{req}_{key}_{n_offset}")])
-        else:
-            btn.append(
-                [
-                    InlineKeyboardButton("⋞ ʙᴀᴄᴋ", callback_data=f"next_{req}_{key}_{off_set}"),
-                    InlineKeyboardButton(f"{math.ceil(int(offset)/10)+1}", callback_data="pages"),
-                    InlineKeyboardButton("ɴᴇxᴛ ⋟", callback_data=f"next_{req}_{key}_{n_offset}")
-                ],
-            )
-    else:
-        try:
-            if settings['max_btn']:
-                if 0 < offset <= 10:
-                    off_set = 0
-                elif offset == 0:
-                    off_set = None
-                else:
-                    off_set = offset - 10
-                if n_offset == 0:
-                    btn.append([InlineKeyboardButton("⋞ ʙᴀᴄᴋ", callback_data=f"next_{req}_{key}_{off_set}"), InlineKeyboardButton(
-                        f"{math.ceil(int(offset)/10)+1} / {math.ceil(total/10)}", callback_data="pages")])
-                elif off_set is None:
-                    btn.append([InlineKeyboardButton("ᴘᴀɢᴇ", callback_data="pages"), InlineKeyboardButton(
-                        f"{math.ceil(int(offset)/10)+1} / {math.ceil(total/10)}", callback_data="pages"), InlineKeyboardButton("ɴᴇxᴛ ⋟", callback_data=f"next_{req}_{key}_{n_offset}")])
-                else:
-                    btn.append(
-                        [
-                            InlineKeyboardButton(
-                                "⋞ ʙᴀᴄᴋ", callback_data=f"next_{req}_{key}_{off_set}"),
-                            InlineKeyboardButton(
-                                f"{math.ceil(int(offset)/10)+1} / {math.ceil(total/10)}", callback_data="pages"),
-                            InlineKeyboardButton(
-                                "ɴᴇxᴛ ⋟", callback_data=f"next_{req}_{key}_{n_offset}")
-                        ],
-                    )
-            else:
-                if 0 < offset <= int(MAX_B_TN):
-                    off_set = 0
-                elif offset == 0:
-                    off_set = None
-                else:
-                    off_set = offset - int(MAX_B_TN)
-                if n_offset == 0:
-                    btn.append([InlineKeyboardButton("⋞ ʙᴀᴄᴋ", callback_data=f"next_{req}_{key}_{off_set}"), InlineKeyboardButton(
-                        f"{math.ceil(int(offset)/int(MAX_B_TN))+1} / {math.ceil(total/int(MAX_B_TN))}", callback_data="pages")])
-                elif off_set is None:
-                    btn.append([InlineKeyboardButton("ᴘᴀɢᴇ", callback_data="pages"), InlineKeyboardButton(
-                        f"{math.ceil(int(offset)/int(MAX_B_TN))+1} / {math.ceil(total/int(MAX_B_TN))}", callback_data="pages"), InlineKeyboardButton("ɴᴇxᴛ ⋟", callback_data=f"next_{req}_{key}_{n_offset}")])
-                else:
-                    btn.append(
-                        [
-                            InlineKeyboardButton(
-                                "⋞ ʙᴀᴄᴋ", callback_data=f"next_{req}_{key}_{off_set}"),
-                            InlineKeyboardButton(
-                                f"{math.ceil(int(offset)/int(MAX_B_TN))+1} / {math.ceil(total/int(MAX_B_TN))}", callback_data="pages"),
-                            InlineKeyboardButton(
-                                "ɴᴇxᴛ ⋟", callback_data=f"next_{req}_{key}_{n_offset}")
-                        ],
-                    )
-        except KeyError:
-            await save_group_settings(query.message.chat.id, 'max_btn', True)
-            if 0 < offset <= 10:
-                off_set = 0
-            elif offset == 0:
-                off_set = None
-            else:
-                off_set = offset - 10
-            if n_offset == 0:
-                btn.append(
-                    [InlineKeyboardButton("⋞ ʙᴀᴄᴋ", callback_data=f"next_{req}_{key}_{off_set}"), InlineKeyboardButton(
-                        f"{math.ceil(int(offset)/10)+1} / {math.ceil(total/10)}", callback_data="pages")]
-                )
-            elif off_set is None:
-                btn.append([InlineKeyboardButton("ᴘᴀɢᴇ", callback_data="pages"), InlineKeyboardButton(
-                    f"{math.ceil(int(offset)/10)+1} / {math.ceil(total/10)}", callback_data="pages"), InlineKeyboardButton("ɴᴇxᴛ ⋟", callback_data=f"next_{req}_{key}_{n_offset}")])
-            else:
-                btn.append(
-                    [
-                        InlineKeyboardButton(
-                            "⋞ ʙᴀᴄᴋ", callback_data=f"next_{req}_{key}_{off_set}"),
-                        InlineKeyboardButton(
-                            f"{math.ceil(int(offset)/10)+1} / {math.ceil(total/10)}", callback_data="pages"),
-                        InlineKeyboardButton(
-                            "ɴᴇxᴛ ⋟", callback_data=f"next_{req}_{key}_{n_offset}")
-                    ],
-                )
-    if not settings["button"]:
-        cur_time = datetime.now(pytz.timezone('Asia/Kolkata')).time()
-        time_difference = timedelta(hours=cur_time.hour, minutes=cur_time.minute, seconds=(cur_time.second+(cur_time.microsecond/1000000))) - \
-            timedelta(hours=curr_time.hour, minutes=curr_time.minute, seconds=(
-                curr_time.second+(curr_time.microsecond/1000000)))
-        remaining_seconds = "{:.2f}".format(time_difference.total_seconds())
-        dreamx_title = clean_search_text(search)
-        cap = None
-        try:
-            if settings['imdb']:
-                cap = await get_cap(settings, remaining_seconds, files, query, total, dreamx_title, offset)
-                if query.message.caption:
-                    try:
-                        await query.message.edit_caption(caption=cap, reply_markup=InlineKeyboardMarkup(btn), parse_mode=enums.ParseMode.HTML)
-                    except Exception as e:
-                        logger.exception(e)
-                        await query.message.edit_text(text=cap, reply_markup=InlineKeyboardMarkup(btn), disable_web_page_preview=True, parse_mode=enums.ParseMode.HTML)
-                else:
-                    await query.message.edit_text(text=cap, reply_markup=InlineKeyboardMarkup(btn), disable_web_page_preview=True, parse_mode=enums.ParseMode.HTML)
-            else:
-                cap = await get_cap(settings, remaining_seconds, files, query, total, dreamx_title, offset+1)
-                await query.message.edit_text(text=cap, reply_markup=InlineKeyboardMarkup(btn), disable_web_page_preview=True, parse_mode=enums.ParseMode.HTML)
-        except Exception as e:
-
-            logger.exception("Failed to send result: %s", e)
-        except MessageNotModified:
-            pass
-        # try:
-        #     await query.message.edit_text(text=cap, reply_markup=InlineKeyboardMarkup(btn), disable_web_page_preview=True, parse_mode=enums.ParseMode.HTML)
-        # except MessageNotModified:
-        #     pass
-    else:
-        try:
-            await query.edit_message_reply_markup(reply_markup=InlineKeyboardMarkup(btn))
-        except MessageNotModified:
-            pass
-    await query.answer()
+            sent += 1
+            await asyncio.sleep(0.15)
+        except Exception:
+            logger.exception("Bulk file delivery failed for one item")
+    try:
+        await client.send_message(
+            query.from_user.id, f"इस page से {sent}/{len(files)} files भेजी गईं।"
+        )
+    except Exception:
+        pass
 
 
-@Client.on_callback_query(filters.regex(r"^spol"))
-async def advantage_spoll_choker(bot, query):
-    _, id, user = query.data.split('#')
-    if int(user) != 0 and query.from_user.id != int(user):
-        return await query.answer(script.ALRT_TXT.format(query.from_user.first_name), show_alert=True)
-    movies = await get_posterx(id, id=True) if TMDB_ON_SEARCH else await get_poster(id, id=True)
-    movie = movies.get('title')
-    movie = re.sub(r"[:-]", " ", movie)
-    movie = re.sub(r"\s+", " ", movie).strip()
-    await query.answer(script.TOP_ALRT_MSG)
-    files, offset, total_results = await get_search_results(query.message.chat.id, movie, offset=0, filter=True)
-    if files:
-        k = (movie, files, offset, total_results)
-        await auto_filter(bot, query, k)
-    else:
-        reqstr1 = query.from_user.id if query.from_user else 0
-        reqstr = await bot.get_users(reqstr1)
-        if NO_RESULTS_MSG:
-            try:
-                await bot.send_message(chat_id=BIN_CHANNEL, text=script.NORSLTS.format(reqstr.id, reqstr.mention, movie))
-            except Exception as e:
-                print(f"Error In Spol - {e}   Make Sure Bot Admin BIN CHANNEL")
-        btn = InlineKeyboardMarkup(
-            [[InlineKeyboardButton("🔰Cʟɪᴄᴋ ʜᴇʀᴇ & ʀᴇǫᴜᴇsᴛ ᴛᴏ ᴀᴅᴍɪɴ🔰", url=OWNER_LNK)]])
-        k = await query.message.edit(script.MVE_NT_FND, reply_markup=btn)
-        await asyncio.sleep(10)
-        await k.delete()
+def _get_query(key):
+    return FRESH.get(key) or BUTTONS.get(key) or (SEARCH_CACHE.get(key) or {}).get("query")
 
-# Qualities
+
+async def _apply_name_filter(client, query, key, pattern, label):
+    base = _get_query(key)
+    if not base:
+        return await query.answer("Search expire हो गई है।", show_alert=True)
+    search_terms = [base, pattern]
+    try:
+        # Use the shared multi-database search API for consistent paging.
+        results, next_offset, total = await get_search_results(
+            chat_id=query.message.chat.id,
+            query=" ".join(search_terms),
+            offset=0, filter=True
+        )
+        if not results:
+            return await query.answer(f"{label} में कोई file नहीं मिली।", show_alert=True)
+        settings = await get_settings(query.message.chat.id)
+        new_key = _search_key(query.message.chat.id, query.from_user.id, " ".join(search_terms))
+        FRESH[new_key] = " ".join(search_terms)
+        SEARCH_CACHE[new_key] = {
+            "chat_id": query.message.chat.id, "user_id": query.from_user.id,
+            "query": " ".join(search_terms), "files": results
+        }
+        markup = _result_keyboard(results, new_key, query.from_user.id, 0, next_offset, total, settings)
+        caption = f"🔎 <b>{label}</b>\n📂 <b>Files found:</b> {total}"
+        await query.message.edit_text(
+            caption, reply_markup=markup,
+            disable_web_page_preview=True, parse_mode=enums.ParseMode.HTML
+        )
+        await query.answer()
+    except Exception:
+        logger.exception("Name filter failed")
+        await query.answer("Filter apply नहीं हो पाया।", show_alert=True)
+
+
 @Client.on_callback_query(filters.regex(r"^qualities#"))
 async def qualities_cb_handler(client: Client, query: CallbackQuery):
-    try:
-        if int(query.from_user.id) not in [query.message.reply_to_message.from_user.id, 0]:
-            return await query.answer(
-                f"⚠️ ʜᴇʟʟᴏ {query.from_user.first_name},\n"
-                f"ᴛʜɪꜱ ɪꜱ ɴᴏᴛ ʏᴏᴜʀ ᴍᴏᴠɪᴇ ʀᴇǫᴜᴇꜱᴛ,\nʀᴇǫᴜᴇꜱᴛ ʏᴏᴜʀ'ꜱ...",
-                show_alert=True,
-            )
-    except:
-        pass
-
-    _, key = query.data.split("#")
-    search = FRESH.get(key)
-    search = search.replace(' ', '_')
-
-    btn = []
-    for i in range(0, len(QUALITIES), 2):
-        q1 = QUALITIES[i]
+    key = query.data.split("#", 1)[1]
+    rows = []
+    qualities = list(QUALITIES)
+    for index in range(0, len(qualities), 2):
         row = [InlineKeyboardButton(
-            text=q1, callback_data=f"fq#{q1.lower()}#{key}")]
-        if i + 1 < len(QUALITIES):
-            q2 = QUALITIES[i + 1]
+            qualities[index], callback_data=f"fq#{qualities[index]}#{key}"
+        )]
+        if index + 1 < len(qualities):
             row.append(InlineKeyboardButton(
-                text=q2, callback_data=f"fq#{q2.lower()}#{key}"))
-        btn.append(row)
-
-    btn.insert(0, [
-        InlineKeyboardButton(text="⇊ ꜱᴇʟᴇᴄᴛ ǫᴜᴀʟɪᴛʏ ⇊", callback_data="ident")
-    ])
-    btn.append([
-        InlineKeyboardButton(text="↭ ʙᴀᴄᴋ ᴛᴏ ꜰɪʟᴇs ↭",
-                             callback_data=f"fq#homepage#{key}")
-    ])
-
-    await query.edit_message_reply_markup(InlineKeyboardMarkup(btn))
+                qualities[index + 1], callback_data=f"fq#{qualities[index + 1]}#{key}"
+            ))
+        rows.append(row)
+    rows.append([InlineKeyboardButton("↩ Back", callback_data=f"home#{key}")])
+    await query.message.edit_reply_markup(InlineKeyboardMarkup(rows))
+    await query.answer()
 
 
 @Client.on_callback_query(filters.regex(r"^fq#"))
 async def filter_qualities_cb_handler(client: Client, query: CallbackQuery):
-    _, qual, key = query.data.split("#")
-    curr_time = datetime.now(pytz.timezone('Asia/Kolkata')).time()
-    search = FRESH.get(key)
-    search = search.rep
+    _, quality, key = query.data.split("#", 2)
+    if quality == "homepage":
+        return await _restore_results(client, query, key)
+    await _apply_name_filter(client, query, key, quality, f"Quality: {quality}")
+
+
+@Client.on_callback_query(filters.regex(r"^languages#"))
+async def languages_cb_handler(client: Client, query: CallbackQuery):
+    key = query.data.split("#", 1)[1]
+    rows = []
+    for label, code in LANGUAGES.items():
+        rows.append([InlineKeyboardButton(label, callback_data=f"fl#{code}#{key}")])
+    rows.append([InlineKeyboardButton("↩ Back", callback_data=f"home#{key}")])
+    await query.message.edit_reply_markup(InlineKeyboardMarkup(rows))
+    await query.answer()
+
+
+@Client.on_callback_query(filters.regex(r"^fl#"))
+async def filter_languages_cb_handler(client: Client, query: CallbackQuery):
+    _, language, key = query.data.split("#", 2)
+    await _apply_name_filter(client, query, key, language, f"Language: {language}")
+
+
+@Client.on_callback_query(filters.regex(r"^seasons#"))
+async def seasons_cb_handler(client: Client, query: CallbackQuery):
+    key = query.data.split("#", 1)[1]
+    rows = []
+    seasons = list(SEASONS)
+    for index in range(0, len(seasons), 3):
+        rows.append([
+            InlineKeyboardButton(item, callback_data=f"fs#{item}#{key}")
+            for item in seasons[index:index + 3]
+        ])
+    rows.append([InlineKeyboardButton("↩ Back", callback_data=f"home#{key}")])
+    await query.message.edit_reply_markup(InlineKeyboardMarkup(rows))
+    await query.answer()
+
+
+@Client.on_callback_query(filters.regex(r"^fs#"))
+async def filter_seasons_cb_handler(client: Client, query: CallbackQuery):
+    _, season, key = query.data.split("#", 2)
+    await _apply_name_filter(client, query, key, season, f"Season: {season}")
+
+
+async def _restore_results(client, query, key):
+    data = SEARCH_CACHE.get(key)
+    if not data:
+        return await query.answer("Search expire हो गई है।", show_alert=True)
+    settings = await get_settings(query.message.chat.id)
+    files, next_offset, total = await get_search_results(
+        chat_id=query.message.chat.id, query=data["query"],
+        max_results=_page_size(settings), offset=0, filter=True
+    )
+    markup = _result_keyboard(files, key, data["user_id"], 0, next_offset, total, settings)
+    await query.message.edit_reply_markup(markup)
+    await query.answer()
+
+
+@Client.on_callback_query(filters.regex(r"^home#"))
+async def filter_home(client, query):
+    key = query.data.split("#", 1)[1]
+    await _restore_results(client, query, key)
+
+
+@Client.on_callback_query(filters.regex(r"^spol#"))
+async def advantage_spoll_choker(client, query):
+    try:
+        _, movie_id, user_id = query.data.split("#", 2)
+        if int(user_id) not in (0, query.from_user.id):
+            return await query.answer(
+                script.ALRT_TXT.format(query.from_user.first_name), show_alert=True
+            )
+        from utils import get_poster, get_posterx
+        movie = await (get_posterx(movie_id, id=True) if TMDB_ON_SEARCH else get_poster(movie_id, id=True))
+        title = (movie or {}).get("title")
+        if not title:
+            return await query.answer("Movie title नहीं मिला।", show_alert=True)
+        await _show_results(client, query.message, title)
+    except Exception:
+        logger.exception("Spelling suggestion callback failed")
+        await query.answer("Search suggestion open नहीं हो पाई।", show_alert=True)
+        
