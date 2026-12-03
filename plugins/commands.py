@@ -77,22 +77,58 @@ def get_premium_page_text(page, user_mention):
     text += "➤ Check your active plan by using : /myplan"
     return text
 
+# ---------- UPGRADE BUTTON KA MAIN PAGE (photo jaisa) ----------
+PREMIUM_MAIN_TEXT = (
+    "👋 <b>ʜᴇʏ {mention} 👑,</b>\n\n"
+    "🎁 <b><u>PREMIUM ꜰEATURES</u> :</b>\n\n"
+    "🩸 <b>NO NEED TO VERIFY</b>\n"
+    "🩸 <b>DIRECT FILES</b>\n"
+    "🩸 <b>HIGH-SPEED DOWNLOAD LINK</b>\n"
+    "🩸 <b>MULTI-PLAYER STREAMING LINKS</b>\n"
+    "🩸 <b>AD-FREE EXPERIENCE</b>\n"
+    "🩸 <b>UNLIMITED MOVIES &amp; SERIES</b>\n\n"
+    "🌹 <b>CHECK YOUR ACTIVE PLAN BY USING :</b> /myplan\n\n"
+    "‼️ <b>AFTER SENDING A SCREENSHOT PLEASE GIVE US SOME TIME "
+    "TO ADD YOU IN THE PREMIUM LIST.</b>"
+)
+
+# Plan page numbers (PREMIUM_PLANS list ke hisaab se):
+# 1 = Free Trial, 2 = Bronze, 3 = Silver, 4 = Gold, 5 = Platinum, 6 = Diamond, 7 = Other
+def get_premium_main_text(user_mention):
+    return PREMIUM_MAIN_TEXT.format(mention=user_mention)
+
+def get_premium_main_markup():
+    return InlineKeyboardMarkup([
+        [InlineKeyboardButton('🤝 Rᴇꜰᴇʀ & Gᴇᴛ Pʀᴇᴍɪᴜᴍ', callback_data='reffff')],
+        [InlineKeyboardButton('🥉 BRONZE', callback_data='premium_page_2'),
+         InlineKeyboardButton('🥈 SILVER', callback_data='premium_page_3')],
+        [InlineKeyboardButton('🥇 GOLD', callback_data='premium_page_4'),
+         InlineKeyboardButton('💖 PLATINUM', callback_data='premium_page_5')],
+        [InlineKeyboardButton('💎 DIAMOND', callback_data='premium_page_6'),
+         InlineKeyboardButton('🤦 OTHER', callback_data='premium_page_7')],
+        [InlineKeyboardButton('GET ꜰREE TRAIL ꜰOR 5 MINUTES ☺️', callback_data='get_free_trial')],
+        [InlineKeyboardButton('⇋ BACK TO HOME ⇋', callback_data='start_back')]
+    ])
+
 def get_premium_page_markup(page):
     p = PREMIUM_PLANS[page - 1]
     total = len(PREMIUM_PLANS)
     prev_page = total if page == 1 else page - 1
     next_page = 1 if page == total else page + 1
     is_other_plan = (page == total)
-    buy_button = (
-        InlineKeyboardButton(p["btn"], url=CONTACT_LINK) if is_other_plan
-        else InlineKeyboardButton(p["btn"], callback_data=f'pay_method_{page}')
-    )
+    is_free_trial = (page == 1)
+    if is_other_plan:
+        buy_button = InlineKeyboardButton(p["btn"], url=CONTACT_LINK)
+    elif is_free_trial:
+        buy_button = InlineKeyboardButton(p["btn"], callback_data='get_free_trial')
+    else:
+        buy_button = InlineKeyboardButton(p["btn"], callback_data=f'pay_method_{page}')
     return InlineKeyboardMarkup([
         [buy_button],
         [InlineKeyboardButton('‹ Back', callback_data=f'premium_page_{prev_page}'),
          InlineKeyboardButton(f'{page} / {total}', callback_data='premium_page_noop'),
          InlineKeyboardButton('Next ›', callback_data=f'premium_page_{next_page}')],
-        [InlineKeyboardButton('⇆ Back ⇆', callback_data='start_back')]
+        [InlineKeyboardButton('⇆ Back ⇆', callback_data='premium_info')]
     ])
 
 def get_payment_method_markup(page):
@@ -1596,8 +1632,8 @@ async def about_disclaimer_cb(client, callback_query):
 
 @Client.on_callback_query(filters.regex("^premium_info$"))
 async def premium_info_cb(client, callback_query):
-    text = get_premium_page_text(1, callback_query.from_user.mention)
-    markup = get_premium_page_markup(1)
+    text = get_premium_main_text(callback_query.from_user.mention)
+    markup = get_premium_main_markup()
     try:
         await callback_query.message.edit_caption(caption=text, reply_markup=markup)
     except Exception:
@@ -1613,6 +1649,29 @@ async def premium_page_cb(client, callback_query):
         await callback_query.message.edit_caption(caption=text, reply_markup=markup)
     except Exception:
         await callback_query.message.edit_text(text, reply_markup=markup)
+
+
+@Client.on_callback_query(filters.regex("^get_free_trial$"))
+async def get_free_trial_cb(client, callback_query):
+    user_id = callback_query.from_user.id
+    # Pehle se active premium hai to trial mat do (warna uska plan chhota ho jayega)
+    data = await db.get_user(user_id)
+    if data and data.get("expiry_time") and data["expiry_time"] > datetime.now():
+        return await callback_query.answer(
+            "✅ Aapka premium pehle se active hai! Check karne ke liye /myplan use karein.",
+            show_alert=True
+        )
+    # Trial pehle le chuka hai
+    if await db.check_trial_status(user_id):
+        return await callback_query.answer(
+            "❌ Aap Free Trial pehle hi le chuke hain.\nAb Premium plan kharidein 👇",
+            show_alert=True
+        )
+    await db.give_free_trial(user_id)
+    await callback_query.answer(
+        "🎉 Aapka 5 minute ka Free Trial shuru ho gaya hai! Enjoy 😊",
+        show_alert=True
+    )
 
 
 @Client.on_callback_query(filters.regex("^premium_page_noop$"))
