@@ -29,7 +29,7 @@ import logging.config
 
 logging.config.fileConfig('logging.conf')
 logging.getLogger().setLevel(logging.INFO)
-logging.getLogger("pyrogram").setLevel(logging.ERROR)
+logging.getLogger("pyrogram").setLevel(logging.WARNING)  # FloodWait/connect issues now visible in logs
 logging.getLogger("imdbpy").setLevel(logging.ERROR)
 logging.getLogger("aiohttp").setLevel(logging.ERROR)
 logging.getLogger("aiohttp.web").setLevel(logging.ERROR)
@@ -40,10 +40,28 @@ ppath = "plugins/*.py"
 files = glob.glob(ppath)
 
 
-async def dreamxbotz_start():
-    print('\n\nInitalizing DreamxBotz')
+web_runner = None
 
+
+async def start_web_server():
+    """Open the HTTP port first so Render's port scan passes even if
+    Telegram / Mongo startup is slow."""
+    global web_runner
+    if web_runner is not None:
+        return
+    web_runner = web.AppRunner(await web_server())
+    await web_runner.setup()
+    await web.TCPSite(web_runner, "0.0.0.0", PORT).start()
+    logging.info(f"Web server listening on 0.0.0.0:{PORT}")
+
+
+async def dreamxbotz_start():
+    await start_web_server()
+    logging.info('Initalizing DreamxBotz')
+
+    logging.info('Connecting to Telegram...')
     await dreamxbotz.start()
+    logging.info('Telegram connected')
     bot_info = await dreamxbotz.get_me()
     dreamxbotz.username = bot_info.username
 
@@ -73,7 +91,7 @@ async def dreamxbotz_start():
     # Initialize indexes for all configured databases
     for model in MEDIA_MODELS:
         try:
-            await model.ensure_indexes()
+            await asyncio.wait_for(model.ensure_indexes(), timeout=30)
         except Exception as e:
             # A full / read-only database (Atlas quota) must not stop the bot.
             logging.warning(
@@ -110,12 +128,6 @@ async def dreamxbotz_start():
         chat_id=LOG_CHANNEL,
         text=script.RESTART_TXT.format(temp.B_LINK, today, time)
     )
-
-    app = web.AppRunner(await web_server())
-    await app.setup()
-
-    bind_address = "0.0.0.0"
-    await web.TCPSite(app, bind_address, PORT).start()
 
     dreamxbotz.loop.create_task(keep_alive())
 
