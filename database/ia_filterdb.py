@@ -22,7 +22,7 @@ logger = logging.getLogger(__name__)
 logger.setLevel(logging.INFO)
 
 # --------------------------------------------------
-# SIX DATABASE CONNECTIONS
+# DATABASE CONNECTIONS (1 to 6, only the filled ones are used)
 # --------------------------------------------------
 
 DB_URIS = [
@@ -36,8 +36,22 @@ DB_URIS = [
 
 DB_LIMIT = DB_SIZE_LIMIT_MB if 'DB_SIZE_LIMIT_MB' in globals() else 407
 
+if not DATABASE_URI:
+    raise ValueError("DATABASE_URI is missing.")
+
 if not MULTIPLE_DB:
     DB_URIS = [DATABASE_URI]
+else:
+    # Use only the URIs that are filled (2, 3, 4, 5 or 6 databases all work),
+    # keep the order, and skip an accidental repeat of the same URI.
+    _seen = set()
+    _active = []
+    for _uri in DB_URIS:
+        _uri = (_uri or "").strip()
+        if _uri and _uri not in _seen:
+            _seen.add(_uri)
+            _active.append(_uri)
+    DB_URIS = _active
 
 clients = []
 databases = []
@@ -47,12 +61,6 @@ MEDIA_MODELS = []
 _db_stats_cache = {}
 
 for index, uri in enumerate(DB_URIS):
-    if not uri:
-        raise ValueError(
-            f"DATABASE_URI{index + 1 if index else ''} is missing. "
-            "Please configure all six database URIs."
-        )
-
     client_obj = AsyncIOMotorClient(uri)
     database_obj = client_obj[DATABASE_NAME]
     instance_obj = Instance.from_db(database_obj)
@@ -60,6 +68,8 @@ for index, uri in enumerate(DB_URIS):
     clients.append(client_obj)
     databases.append(database_obj)
     instances.append(instance_obj)
+
+logger.info(f"{len(DB_URIS)} database(s) configured.")
 
 
 def create_media_model(index):
@@ -622,4 +632,5 @@ async def dreamxbotz_get_series(
     except Exception:
         logger.exception("Error in dreamxbotz_get_series")
         return {}
-                
+
+        
