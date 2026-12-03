@@ -1017,12 +1017,13 @@ async def cb_handler(client: Client, query: CallbackQuery):
     elif query.data.startswith("opnsetgrp"):
 
 
-        except Exception as e:
-            print(f"Error In killfiledq -{e}")
+                except Exception as e:
+            print(f"Error in killfiledq: {e}")
             await query.message.edit_text(f'Error: {e}')
         else:
             await query.message.edit_text(
                 f"<b>ᴘʀᴏᴄᴇꜱꜱ ᴄᴏᴍᴘʟᴇᴛᴇᴅ ꜰᴏʀ ꜰɪʟᴇ ᴅᴇʟᴇᴛᴀᴛɪᴏɴ !\n\n"
+
                 f"ꜱᴜᴄᴄᴇꜱꜱꜰᴜʟʟʏ ᴅᴇʟᴇᴛᴇᴅ {deleted} ꜰɪʟᴇꜱ "
                 f"ꜰʀᴏᴍ ᴅʙ ꜰᴏʀ ʏᴏᴜʀ ǫᴜᴇʀʏ {keyword}.</b>"
             )
