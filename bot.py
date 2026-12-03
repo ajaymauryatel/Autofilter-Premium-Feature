@@ -11,7 +11,7 @@ import asyncio
 from datetime import date, datetime
 import pytz
 from aiohttp import web
-from database.ia_filterdb import MEDIA_MODELS
+from database.ia_filterdb import MEDIA_MODELS, instances
 from database.users_chats_db import db
 from info import *
 from utils import temp
@@ -88,14 +88,16 @@ async def dreamxbotz_start():
     temp.BANNED_USERS = b_users
     temp.BANNED_CHATS = b_chats
 
-    # Initialize indexes for all configured databases
-    for model in MEDIA_MODELS:
+    # Initialize indexes on each Umongo Instance. The registered model
+    # classes are not the objects that own ensure_indexes().
+    for index, instance in enumerate(instances, start=1):
         try:
-            await asyncio.wait_for(model.ensure_indexes(), timeout=30)
+            await asyncio.wait_for(instance.ensure_indexes(), timeout=30)
+            logging.info("Database %s indexes initialized.", index)
         except Exception as e:
-            # A full / read-only database (Atlas quota) must not stop the bot.
-            logging.warning(
-                f"Could not ensure indexes for {model.__name__}: {e}"
+            # Keep startup alive, but retain the full traceback in Render logs.
+            logging.exception(
+                "Database %s index initialization failed: %s", index, e
             )
 
     print(f"{len(MEDIA_MODELS)} Database(s) Initialized.")
