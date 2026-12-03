@@ -12,7 +12,7 @@ from Script import script
 from datetime import datetime
 from database.refer import referdb
 from database.config_db import mdb
-from pyrogram.types import InlineKeyboardButton, InlineKeyboardMarkup, Message, ReplyKeyboardMarkup
+from pyrogram.types import InlineKeyboardButton, InlineKeyboardMarkup, Message, ReplyKeyboardMarkup, InputMediaPhoto
 from pyrogram import Client, filters, enums
 from pyrogram.errors import FloodWait, ChatAdminRequired, UserNotParticipant
 from database.ia_filterdb import MEDIA_MODELS, get_file_details, unpack_new_file_id, get_bad_files
@@ -34,7 +34,83 @@ MOVIE_UPDATE_LINK = "https://t.me/+WZltFInOfgMxZWZl"
 MOVIE_GROUP_LINK = "https://t.me/+MH6utXgdidBiODJl"
 BACKUP_CHANNEL_LINK = "https://t.me/+vxeQqgKMVCQ5Mzk1"
 CONTACT_LINK = "https://t.me/Harshit_25_8"
+BOT_NAME_DISPLAY = "KKS COMMUNITY"
+DEVELOPER_NAME = "Harshit"
+BOT_SERVER_NAME = "Koyeb"
+BUILD_VERSION = "v1.0"
+UPI_ID = "ajayx10@fam"
+# QR_CODE_IMAGE: apne QR code ki photo kisi jagah upload karke uska direct link yahan daalo
+# (apne hi bot ke /telegraph ya /img command se upload kar sakte ho, fir wahan se aaya link paste kar dena)
+QR_CODE_IMAGE = "https://i.ibb.co/jYpQKLx/photo-2026-12-03-13-00-30-7715061964396822536.jpg"
 # ============================================================
+
+PREMIUM_PLANS = [
+    {"title": "FREE TRIAL", "emoji": "🎉", "duration": "ONLY FOR 5 MINUTES", "price": None,
+     "extra": ["No need to open links", "Multi-player streaming links", "Ad-free experience"],
+     "btn": "🔑 Click here to get Free Trial"},
+    {"title": "BRONZE PLAN", "emoji": "🥉", "duration": "7 DAYS", "price": "15₹", "extra": [],
+     "btn": "🔑 Click here to Buy Premium"},
+    {"title": "SILVER PLAN", "emoji": "🥈", "duration": "15 DAYS", "price": "25₹", "extra": [],
+     "btn": "🔑 Click here to Buy Premium"},
+    {"title": "GOLD PLAN", "emoji": "🥇", "duration": "30 DAYS", "price": "45₹", "extra": [],
+     "btn": "🔑 Click here to Buy Premium"},
+    {"title": "PLATINUM PLAN", "emoji": "🏅", "duration": "45 DAYS", "price": "60₹", "extra": [],
+     "btn": "🔑 Click here to Buy Premium"},
+    {"title": "DIAMOND PLAN", "emoji": "💎", "duration": "60 DAYS", "price": "80₹", "extra": [],
+     "btn": "🔑 Click here to Buy Premium"},
+    {"title": "OTHER PLAN", "emoji": "🏆", "duration": "CUSTOMISED DAYS ACCORDING TO DAYS YOU CHOOSE", "price": None,
+     "extra": ["If you want a new plan apart from the given plan, then you can talk to our Owner "
+                "directly by clicking on the Contact button given below."],
+     "btn": "📇 Contact Owner To Know More"},
+]
+
+def get_premium_page_text(page, user_mention):
+    p = PREMIUM_PLANS[page - 1]
+    text = f"👋 ʜᴇʏ {user_mention},\n\n"
+    text += f"{p['emoji']} <u>{p['title']}</u>\n"
+    text += f"⏰ {p['duration']}\n"
+    if p["price"]:
+        text += f"💵 PLAN PRICE ➤ {p['price']}\n"
+    for line in p["extra"]:
+        text += f"▫️ {line}\n"
+    text += "\n➤ Use /plan to see all our plans at once.\n"
+    text += "➤ Check your active plan by using : /myplan"
+    return text
+
+def get_premium_page_markup(page):
+    p = PREMIUM_PLANS[page - 1]
+    total = len(PREMIUM_PLANS)
+    prev_page = total if page == 1 else page - 1
+    next_page = 1 if page == total else page + 1
+    is_other_plan = (page == total)
+    buy_button = (
+        InlineKeyboardButton(p["btn"], url=CONTACT_LINK) if is_other_plan
+        else InlineKeyboardButton(p["btn"], callback_data=f'pay_method_{page}')
+    )
+    return InlineKeyboardMarkup([
+        [buy_button],
+        [InlineKeyboardButton('‹ Back', callback_data=f'premium_page_{prev_page}'),
+         InlineKeyboardButton(f'{page} / {total}', callback_data='premium_page_noop'),
+         InlineKeyboardButton('Next ›', callback_data=f'premium_page_{next_page}')],
+        [InlineKeyboardButton('⇆ Back ⇆', callback_data='start_back')]
+    ])
+
+def get_payment_method_markup(page):
+    return InlineKeyboardMarkup([
+        [InlineKeyboardButton('💵 Pay via UPI ID', callback_data=f'pay_upi_{page}')],
+        [InlineKeyboardButton('📸 Scan QR Code', callback_data=f'pay_qr_{page}')],
+        [InlineKeyboardButton('⇆ Back ⇆', callback_data=f'premium_page_{page}')]
+    ])
+
+def get_pay_info_text(user_mention, via_upi=True):
+    text = (
+        f"👋 ʜᴇʏ {user_mention},\n\n"
+        f"PAY AMMOUNT ACCORDING TO YOUR PLAN AND ENJOY PREMIUM MEMBERSHIP !\n\n"
+    )
+    if via_upi:
+        text += f"💲 UPI ID - {UPI_ID}\n\n"
+    text += "‼️ MUST SEND SCREENSHOT AFTER PAYMENT."
+    return text
 
 def get_start_buttons(bot_username):
     return InlineKeyboardMarkup([
@@ -1470,4 +1546,121 @@ async def start_back_cb(client, callback_query):
         await callback_query.message.edit_caption(caption=text, reply_markup=get_start_buttons(temp.U_NAME))
     except Exception:
         await callback_query.message.edit_text(text, reply_markup=get_start_buttons(temp.U_NAME))
-        
+
+
+@Client.on_callback_query(filters.regex("^about$"))
+async def about_cb(client, callback_query):
+    text = (
+        "┌─[ MY DETAILS ]────⊛\n"
+        f"├⊛ My Name : {BOT_NAME_DISPLAY}\n"
+        f"├⊛ Developer : {DEVELOPER_NAME}\n"
+        "├⊛ Library : Pyrogram\n"
+        "├⊛ Language : Python 3\n"
+        "├⊛ Database : Mongo DB\n"
+        f"├⊛ Bot Server : {BOT_SERVER_NAME}\n"
+        f"├⊛ Build Status : {BUILD_VERSION}\n"
+        "└[ STABLE ]────────⊛"
+    )
+    buttons = InlineKeyboardMarkup([
+        [InlineKeyboardButton('‼️ Disclaimer ‼️', callback_data='about_disclaimer')],
+        [InlineKeyboardButton('⇆ Back to Home ⇆', callback_data='start_back')]
+    ])
+    try:
+        await callback_query.message.edit_caption(caption=text, reply_markup=buttons)
+    except Exception:
+        await callback_query.message.edit_text(text, reply_markup=buttons)
+
+
+@Client.on_callback_query(filters.regex("^about_disclaimer$"))
+async def about_disclaimer_cb(client, callback_query):
+    text = (
+        "THIS IS AN OPEN SOURCE PROJECT.\n\n"
+        "ALL THE FILES IN THIS BOT ARE FREELY AVAILABLE ON THE INTERNET OR POSTED BY "
+        "SOMEBODY ELSE. JUST FOR EASY SEARCHING THIS BOT IS INDEXING FILES WHICH ARE "
+        "ALREADY UPLOADED ON TELEGRAM. WE RESPECT ALL THE COPYRIGHT LAWS AND WORKS IN "
+        "COMPLIANCE WITH DMCA AND EUCD. IF ANYTHING IS AGAINST LAW PLEASE CONTACT ME SO "
+        "THAT IT CAN BE REMOVED ASAP. IT IS FORBIDDEN TO DOWNLOAD, STREAM, REPRODUCE, "
+        "SHARE OR CONSUME CONTENT WITHOUT EXPLICIT PERMISSION FROM THE CONTENT CREATOR "
+        "OR LEGAL COPYRIGHT HOLDER. IF YOU BELIEVE THIS BOT IS VIOLATING YOUR INTELLECTUAL "
+        "PROPERTY, CONTACT THE RESPECTIVE CHANNELS FOR REMOVAL. THE BOT DOES NOT OWN ANY "
+        "OF THESE CONTENTS, IT ONLY INDEXES THE FILES FROM TELEGRAM."
+    )
+    buttons = InlineKeyboardMarkup([
+        [InlineKeyboardButton('⇆ Back ⇆', callback_data='about')]
+    ])
+    try:
+        await callback_query.message.edit_caption(caption=text, reply_markup=buttons)
+    except Exception:
+        await callback_query.message.edit_text(text, reply_markup=buttons)
+
+
+@Client.on_callback_query(filters.regex("^premium_info$"))
+async def premium_info_cb(client, callback_query):
+    text = get_premium_page_text(1, callback_query.from_user.mention)
+    markup = get_premium_page_markup(1)
+    try:
+        await callback_query.message.edit_caption(caption=text, reply_markup=markup)
+    except Exception:
+        await callback_query.message.edit_text(text, reply_markup=markup)
+
+
+@Client.on_callback_query(filters.regex(r"^premium_page_(\d+)$"))
+async def premium_page_cb(client, callback_query):
+    page = int(callback_query.data.split("_")[-1])
+    text = get_premium_page_text(page, callback_query.from_user.mention)
+    markup = get_premium_page_markup(page)
+    try:
+        await callback_query.message.edit_caption(caption=text, reply_markup=markup)
+    except Exception:
+        await callback_query.message.edit_text(text, reply_markup=markup)
+
+
+@Client.on_callback_query(filters.regex("^premium_page_noop$"))
+async def premium_page_noop_cb(client, callback_query):
+    await callback_query.answer()
+
+
+@Client.on_callback_query(filters.regex(r"^pay_method_(\d+)$"))
+async def pay_method_cb(client, callback_query):
+    page = int(callback_query.data.split("_")[-1])
+    text = "SELECT YOUR PAYMENT METHOD."
+    markup = get_payment_method_markup(page)
+    try:
+        await callback_query.message.edit_caption(caption=text, reply_markup=markup)
+    except Exception:
+        await callback_query.message.edit_text(text, reply_markup=markup)
+
+
+@Client.on_callback_query(filters.regex(r"^pay_upi_(\d+)$"))
+async def pay_upi_cb(client, callback_query):
+    page = int(callback_query.data.split("_")[-1])
+    text = get_pay_info_text(callback_query.from_user.mention, via_upi=True)
+    buttons = InlineKeyboardMarkup([
+        [InlineKeyboardButton('📤 Send Payment Screenshot Here', url=CONTACT_LINK)],
+        [InlineKeyboardButton('⇆ Back ⇆', callback_data=f'pay_method_{page}')]
+    ])
+    try:
+        await callback_query.message.edit_caption(caption=text, reply_markup=buttons)
+    except Exception:
+        await callback_query.message.edit_text(text, reply_markup=buttons)
+
+
+@Client.on_callback_query(filters.regex(r"^pay_qr_(\d+)$"))
+async def pay_qr_cb(client, callback_query):
+    page = int(callback_query.data.split("_")[-1])
+    text = get_pay_info_text(callback_query.from_user.mention, via_upi=False)
+    buttons = InlineKeyboardMarkup([
+        [InlineKeyboardButton('📤 Send Payment Screenshot Here', url=CONTACT_LINK)],
+        [InlineKeyboardButton('⇆ Back ⇆', callback_data=f'pay_method_{page}')]
+    ])
+    try:
+        await callback_query.message.edit_media(
+            media=InputMediaPhoto(QR_CODE_IMAGE, caption=text),
+            reply_markup=buttons
+        )
+    except Exception:
+        try:
+            await callback_query.message.edit_caption(caption=text, reply_markup=buttons)
+        except Exception:
+            await callback_query.message.edit_text(text, reply_markup=buttons)
+            
