@@ -98,8 +98,9 @@ def create_media_model(index):
     }
 
     model = type(model_name, (Document,), attrs)
-    instance_obj.register(model)
-    return model
+    # register() returns the real motor implementation (with find,
+    # count_documents, ensure_indexes...). The bare class above is only a template.
+    return instance_obj.register(model)
 
 
 for i in range(len(DB_URIS)):
