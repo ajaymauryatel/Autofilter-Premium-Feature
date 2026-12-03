@@ -202,9 +202,21 @@ async def get_stats(bot, message):
         database_details = []
 
         for index, model in enumerate(MEDIA_MODELS, start=1):
-            file_count = await model.count_documents()
-            stats = await model.db.command("dbStats")
-            db_size = stats['dataSize'] + stats['indexSize']
+            # Count documents through the underlying Motor collection.
+            # Umongo's registered model class does not expose count_documents().
+            file_count = await model.collection.count_documents({})
+
+            # MongoDB database statistics (bytes).
+            stats = await model.db.command("dbstats")
+            db_size = (
+                stats.get("storageSize", 0)
+                + stats.get("indexSize", 0)
+            )
+            if not db_size:
+                db_size = (
+                    stats.get("dataSize", 0)
+                    + stats.get("indexSize", 0)
+                )
             free = max(0, DB_SIZE - db_size)
 
             total_files += file_count
