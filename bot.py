@@ -88,19 +88,16 @@ async def dreamxbotz_start():
     temp.BANNED_USERS = b_users
     temp.BANNED_CHATS = b_chats
 
-        # Initialize indexes on registered media models
-    for index, model in enumerate(MEDIA_MODELS, start=1):
+    # Initialize indexes on each Umongo Instance. The registered model
+    # classes are not the objects that own ensure_indexes().
+    for index, instance in enumerate(instances, start=1):
         try:
-            await asyncio.wait_for(
-                model.ensure_indexes(), timeout=30
-            )
-            logging.info(
-                "Database %s indexes initialized.", index
-            )
+            await asyncio.wait_for(instance.ensure_indexes(), timeout=30)
+            logging.info("Database %s indexes initialized.", index)
         except Exception as e:
+            # Keep startup alive, but retain the full traceback in Render logs.
             logging.exception(
-                "Database %s index initialization failed: %s",
-                index, e
+                "Database %s index initialization failed: %s", index, e
             )
 
     print(f"{len(MEDIA_MODELS)} Database(s) Initialized.")
