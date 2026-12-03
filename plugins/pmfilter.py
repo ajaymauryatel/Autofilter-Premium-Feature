@@ -95,11 +95,20 @@ async def _show_results(client, message, query_text, search_tuple=None):
             offset=0, filter=True
         )
 
-    if not files:
+        if not files:
         if NO_RESULTS_MSG:
             try:
+                google = query_text.replace(" ", "+")
+                buttons = InlineKeyboardMarkup([
+                    [InlineKeyboardButton(
+                        "🔍 CHECK SPELLING ON GOOGLE 🔍",
+                        url=f"https://www.google.com/search?q={google}"
+                    )]
+                ])
+
                 await message.reply_text(
-                    "❌ कोई matching file नहीं मिली। नाम या spelling बदलकर फिर search करें।"
+                    "❌ कोई matching file नहीं मिली। नाम की spelling Google पर चेक करें।",
+                    reply_markup=buttons
                 )
             except Exception:
                 logger.exception("Could not send no-results message")
