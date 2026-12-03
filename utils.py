@@ -372,39 +372,21 @@ async def search_gagala(text):
     titles = soup.find_all( 'h3' )
     return [title.getText() for title in titles]
 
-aasync def get_shortlink(link, grp_id, is_second_shortener=False, is_third_shortener=False):
+async def get_shortlink(link, grp_id, is_second_shortener=False, is_third_shortener=False):
     settings = await get_settings(grp_id)
-
-    if is_third_shortener:
-        api = settings.get('api_three')
-        site = settings.get('shortner_three')
-    elif is_second_shortener:
-        api = settings.get('api_two')
-        site = settings.get('shortner_two')
+    if is_third_shortener:             
+        api, site = settings['api_three'], settings['shortner_three']
     else:
-        api = settings.get('api')
-        site = settings.get('shortner')
-
-    if not api or not site:
-        raise ValueError("Shortener API key or website is missing.")
-
+        if is_second_shortener:
+            api, site = settings['api_two'], settings['shortner_two']
+        else:
+            api, site = settings['api'], settings['shortner']
     shortzy = Shortzy(api, site)
-
     try:
-        short_link = await shortzy.convert(link)
-        if short_link:
-            return short_link
-    except Exception:
-        logger.exception("Shortener convert failed")
-
-    try:
-        short_link = await shortzy.get_quick_link(link)
-        if short_link:
-            return short_link
-    except Exception:
-        logger.exception("Shortener quick link failed")
-
-    raise RuntimeError("Both shortener methods failed")
+        link = await shortzy.convert(link)
+    except Exception as e:
+        link = await shortzy.get_quick_link(link)
+    return link
 
 async def get_settings(group_id):
     settings = temp.SETTINGS.get(group_id)
