@@ -72,12 +72,15 @@ async def dreamxbotz_start():
 
     # Initialize indexes for all configured databases
     for model in MEDIA_MODELS:
-        await model.ensure_indexes()
+        try:
+            await model.ensure_indexes()
+        except Exception as e:
+            # A full / read-only database (Atlas quota) must not stop the bot.
+            logging.warning(
+                f"Could not ensure indexes for {model.__name__}: {e}"
+            )
 
-    print(
-        f"Multiple Database Mode On. "
-        f"{len(MEDIA_MODELS)} Databases Initialized."
-    )
+    print(f"{len(MEDIA_MODELS)} Database(s) Initialized.")
 
     me = await dreamxbotz.get_me()
     temp.ME = me.id
@@ -134,4 +137,4 @@ if __name__ == '__main__':
         except KeyboardInterrupt:
             logging.info('Service Stopped Bye 👋')
             break
-            
+
