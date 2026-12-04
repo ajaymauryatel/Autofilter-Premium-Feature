@@ -17,7 +17,8 @@ from database.ia_filterdb import get_search_results, get_file_details
 from database.users_chats_db import db
 from utils import (
     get_settings, save_group_settings, get_size, clean_filename,
-    get_cap, clean_search_text, temp, is_check_admin, get_time
+    get_cap, clean_search_text, temp, is_check_admin, get_time,
+    group_setting_buttons
 )
 
 logger = logging.getLogger(__name__)
@@ -519,3 +520,136 @@ async def advantage_spoll_choker(client, query):
         logger.exception("Spelling suggestion callback failed")
         await query.answer("Search suggestion open नहीं हो पाई।", show_alert=True)
 
+
+# ============================================================
+# GROUP SETTINGS CALLBACKS (restored: settings menu + Verify toggle)
+# ============================================================
+
+async def _settings_admin_ok(client, grp_id, user_id):
+    try:
+        st = await client.get_chat_member(int(grp_id), user_id)
+        if st.status in (enums.ChatMemberStatus.ADMINISTRATOR, enums.ChatMemberStatus.OWNER):
+            return True
+    except Exception:
+        pass
+    return str(user_id) in [str(a) for a in ADMINS]
+
+
+@Client.on_callback_query(filters.regex(r"^opnsetgrp#"))
+async def open_settings_here(client, query):
+    _, grp_id = query.data.split("#", 1)
+    userid = query.from_user.id if query.from_user else None
+    if not await _settings_admin_ok(client, grp_id, userid):
+        return await query.answer("You don't have rights to do this!", show_alert=True)
+    title = query.message.chat.title
+    settings = await get_settings(int(grp_id))
+    if settings is not None:
+        btn = await group_setting_buttons(int(grp_id))
+        await query.message.edit_text(
+            text=f"<b>Change your settings for {title} as you wish ⚙</b>",
+            reply_markup=InlineKeyboardMarkup(btn),
+            disable_web_page_preview=True,
+            parse_mode=enums.ParseMode.HTML
+        )
+
+
+@Client.on_callback_query(filters.regex(r"^opnsetpm#"))
+async def open_settings_pm(client, query):
+    _, grp_id = query.data.split("#", 1)
+    userid = query.from_user.id if query.from_user else None
+    if not await _settings_admin_ok(client, grp_id, userid):
+        return await query.answer("You don't have sufficient rights to do this!", show_alert=True)
+    title = query.message.chat.title
+    settings = await get_settings(int(grp_id))
+    await query.message.edit_text(
+        f"<b>Your settings menu for {title} has been sent to you by DM.</b>",
+        reply_markup=InlineKeyboardMarkup([[
+            InlineKeyboardButton("Check my DM 🗳️", url=f"telegram.me/{temp.U_NAME}")
+        ]])
+    )
+    if settings is not None:
+        btn = await group_setting_buttons(int(grp_id))
+        await client.send_message(
+            chat_id=userid,
+            text=f"<b>Change your settings for {title} as you wish ⚙</b>",
+            reply_markup=InlineKeyboardMarkup(btn),
+            disable_web_page_preview=True,
+            parse_mode=enums.ParseMode.HTML
+        )
+
+
+@Client.on_callback_query(filters.regex(r"^grp_pm#"))
+async def open_group_from_pm(client, query):
+    _, grp_id = query.data.split("#", 1)
+    user_id = query.from_user.id if query.from_user else None
+    if not await is_check_admin(client, int(grp_id), user_id):
+        return await query.answer(script.NT_ADMIN_ALRT_TXT, show_alert=True)
+    btn = await group_setting_buttons(int(grp_id))
+    chat = await client.get_chat(int(grp_id))
+    await query.message.edit(
+        text=f"<b>Change your group settings ✅\nGroup name - '{chat.title}'</b> ⚙",
+        reply_markup=InlineKeyboardMarkup(btn)
+    )
+
+
+@Client.on_callback_query(filters.regex(r"^removegrp#"))
+async def remove_group_connection(client, query):
+    user_id = query.from_user.id
+    grp_id = int(query.data.split("#")[1])
+    if not await is_check_admin(client, grp_id, user_id):
+        return await query.answer(script.NT_ADMIN_ALRT_TXT, show_alert=True)
+    await db.remove_group_connection(grp_id, user_id)
+    await query.answer("Group removed from your connections.", show_alert=True)
+    connected_groups = await db.get_connected_grps(user_id)
+    if not connected_groups:
+        return await query.edit_message_text("No Connected Groups Found.")
+    group_list = []
+    for group in connected_groups:
+        try:
+            chat = await client.get_chat(group)
+            group_list.append([InlineKeyboardButton(text=chat.title, callback_data=f"grp_pm#{chat.id}")])
+        except Exception as e:
+            print(f"Error In PM Settings Button - {e}")
+    await query.edit_message_text(
+        "⚠️ Select the group whose settings you want to change.\n\n"
+        "If your group is not showing here, use /reload in that group and it will appear here.",
+        reply_markup=InlineKeyboardMarkup(group_list)
+    )
+
+
+@Client.on_callback_query(filters.regex(r"^setgs#"))
+async def toggle_group_setting(client, query):
+    _, set_type, status, grp_id = query.data.split("#")
+    userid = query.from_user.id if query.from_user else None
+    if not await is_check_admin(client, int(grp_id), userid):
+        return await query.answer(script.NT_ADMIN_ALRT_TXT, show_alert=True)
+    if status == "True":
+        await save_group_settings(int(grp_id), set_type, False)
+        await query.answer("OFF ✗")
+    else:
+        await save_group_settings(int(grp_id), set_type, True)
+        await query.answer("ON ✓")
+    settings = await get_settings(int(grp_id))
+    if settings is not None:
+        btn = await group_setting_buttons(int(grp_id))
+        try:
+            await query.message.edit_reply_markup(InlineKeyboardMarkup(btn))
+        except MessageNotModified:
+            pass
+
+
+@Client.on_callback_query(filters.regex(r"^close_data$"))
+async def close_data_cb(client, query):
+    try:
+        await query.message.delete()
+    except Exception:
+        pass
+    try:
+        await query.answer()
+    except Exception:
+        pass
+
+
+@Client.on_callback_query(filters.regex(r"^pages$"))
+async def pages_cb(client, query):
+    await query.answer("Page number", show_alert=False)
